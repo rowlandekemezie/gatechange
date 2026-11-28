@@ -9,13 +9,14 @@ import type {
   MembershipValue,
   PlanOfferValue,
 } from "@rat-stack/core/contracts";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Fiber, Option, Schema } from "effect";
 import { renderToString } from "foldkit/experimental/server";
 import { fromString } from "foldkit/url";
 
 import { Message as AccountMessage } from "../src/client/account/message.js";
 import { SessionState } from "../src/client/account/model.js";
 import { application } from "../src/client/application.js";
+import { restoredFromCache } from "../src/client/billing/command.js";
 import { Message } from "../src/client/billing/message.js";
 import {
   BillingAction,
@@ -161,6 +162,64 @@ describe("billing updates", () => {
     expect(commandNames(second)).toEqual([]);
   });
 
+  it("opens one billing portal and never while another billing action runs", () => {
+    const saving = update(
+      loaded(pro),
+      Message.ToggledInstantAlerts({ enabled: false })
+    );
+
+    const whileSaving = update(saving.model, Message.ClickedManageBilling());
+
+    const first = update(loaded(pro), Message.ClickedManageBilling());
+    const second = update(first.model, Message.ClickedManageBilling());
+
+    expect(commandNames(whileSaving)).toEqual([]);
+    expect(commandNames(first)).toEqual(["OpenBillingPortal"]);
+    expect(commandNames(second)).toEqual([]);
+  });
+
+  it("lets a member choose a plan again after coming back from checkout with Back", () => {
+    const leaving = update(
+      loaded(free),
+      Message.ClickedChoosePlan({ plan: "Monthly" })
+    );
+
+    const back = update(leaving.model, Message.ReturnedFromRedirect());
+
+    const again = update(
+      back.model,
+      Message.ClickedChoosePlan({ plan: "Monthly" })
+    );
+
+    expect(back.model.action).toEqual(BillingAction.Idle());
+    expect(commandNames(again)).toEqual(["StartCheckout"]);
+  });
+
+  it.effect(
+    "notices only a page the browser restores from its back-forward cache",
+    () =>
+      Effect.gen(function* restore() {
+        const page = new EventTarget();
+
+        const show = (persisted: boolean) =>
+          page.dispatchEvent(
+            Object.assign(new Event("pageshow"), { persisted })
+          );
+
+        const waiting = yield* Effect.forkChild(restoredFromCache(page));
+        yield* Effect.yieldNow;
+
+        show(false);
+        yield* Effect.yieldNow;
+        const afterFreshLoad = waiting.pollUnsafe();
+
+        show(true);
+        yield* Fiber.join(waiting);
+
+        expect(afterFreshLoad).toBeUndefined();
+      })
+  );
+
   it("keeps asking for the plan after checkout until Pro shows up, then stops", () => {
     const waiting = { ...loaded(free), pollsLeft: 2 };
 
@@ -214,7 +273,10 @@ describe("billing updates", () => {
   it("shows a refused action instead of failing silently", () => {
     const refused = update(
       loaded(free),
-      Message.FailedBillingAction({ message: "Instant alerts come with Pro." })
+      Message.FailedBillingAction({
+        generation: 0,
+        message: "Instant alerts come with Pro.",
+      })
     );
 
     expect(refused.model.action).toEqual(
@@ -366,7 +428,10 @@ describe("billing updates", () => {
     const waiting = boardUpdate(
       before,
       BoardMessage.GotBillingMessage({
-        message: Message.FailedBillingAction({ message: "Try again." }),
+        message: Message.FailedBillingAction({
+          generation: 0,
+          message: "Try again.",
+        }),
       })
     );
 
@@ -378,6 +443,107 @@ describe("billing updates", () => {
     expect(waiting.model.filters.salaryListed).toBe(true);
     expect(waiting.model.filters.seniorities).toEqual(["Director"]);
     expect(commandNames(waiting)).toEqual([]);
+  });
+
+  it("drops an instant alerts reply that lands after the member signs out", () => {
+    const board = boardInit(flags, urlAt("/account")).model;
+
+    const member = {
+      ...board,
+      account: {
+        ...board.account,
+        session: SessionState.SignedIn({ account: ada }),
+      },
+      billing: loaded(free),
+    };
+
+    const saving = boardUpdate(
+      member,
+      BoardMessage.GotBillingMessage({
+        message: Message.ToggledInstantAlerts({ enabled: true }),
+      })
+    );
+
+    const signedOut = boardUpdate(
+      saving.model,
+      BoardMessage.GotAccountMessage({
+        message: AccountMessage.CompletedFetchSession({
+          account: Option.none(),
+        }),
+      })
+    );
+
+    const savedLate = boardUpdate(
+      signedOut.model,
+      BoardMessage.GotBillingMessage({
+        message: Message.CompletedSetInstantAlerts({
+          generation: 0,
+          membership: pro,
+        }),
+      })
+    ).model;
+
+    const late = boardUpdate(
+      savedLate,
+      BoardMessage.GotBillingMessage({
+        message: Message.FailedBillingAction({
+          generation: 0,
+          message: "Try again.",
+        }),
+      })
+    ).model;
+
+    expect(commandNames(saving)).toEqual(["SetInstantAlerts"]);
+    expect(late.billing).toEqual(signedOut.model.billing);
+    expect(Schema.is(MembershipState.Unknown)(late.billing.membership)).toBe(
+      true
+    );
+    expect(late.billing.action).toEqual(BillingAction.Idle());
+  });
+
+  it("forgets the plan when a different member takes over the session", () => {
+    const board = boardInit(flags, urlAt("/account")).model;
+
+    const grace = Schema.decodeSync(Account)({
+      email: "grace@example.com",
+      id: "user_grace",
+      name: "Grace",
+    });
+
+    const switched = boardUpdate(
+      {
+        ...board,
+        account: {
+          ...board.account,
+          session: SessionState.SignedIn({ account: ada }),
+        },
+        billing: loaded(pro),
+      },
+      BoardMessage.GotAccountMessage({
+        message: AccountMessage.CompletedFetchSession({
+          account: Option.some(grace),
+        }),
+      })
+    );
+
+    const adasReply = boardUpdate(
+      switched.model,
+      BoardMessage.GotBillingMessage({
+        message: Message.CompletedFetchMembership({
+          generation: 0,
+          membership: Option.some(pro),
+        }),
+      })
+    );
+
+    expect(switched.model.billing.generation).toBe(1);
+    expect(
+      Schema.is(MembershipState.Loading)(switched.model.billing.membership)
+    ).toBe(true);
+    expect(commandNames(switched)).toContain("FetchMembership");
+    expect(
+      Schema.is(MembershipState.Loading)(adasReply.model.billing.membership)
+    ).toBe(true);
   });
 
   it("forgets the plan when the member signs out", () => {

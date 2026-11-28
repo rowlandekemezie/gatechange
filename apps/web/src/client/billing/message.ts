@@ -10,9 +10,12 @@ export const Message = defineMessageUnion({
     membership: Schema.Option(Membership),
   },
   CompletedFetchPlans: { plans: Schema.Array(PlanOffer) },
-  CompletedRedirect: {},
-  CompletedSetInstantAlerts: { membership: Membership },
-  FailedBillingAction: { message: Schema.String },
+  CompletedSetInstantAlerts: {
+    generation: Schema.Finite,
+    membership: Membership,
+  },
+  FailedBillingAction: { generation: Schema.Finite, message: Schema.String },
+  ReturnedFromRedirect: {},
   ToggledInstantAlerts: { enabled: Schema.Boolean },
 });
 

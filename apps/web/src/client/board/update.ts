@@ -1066,11 +1066,18 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
         Predicate.isTagged(accountMessage, "ClickedSignOut") ||
         Predicate.isTagged(accountMessage, "CompletedSignOut");
 
+      const ownerLeft =
+        Schema.is(SessionState.SignedIn)(previous) &&
+        !sameOwner &&
+        !Schema.is(SessionState.SignedOut)(current);
+
       const scoped = invalidate
         ? {
             ...taken,
             model: modifyFields(taken.model, {
               agentTokens: AgentTokens.invalidated,
+              billing: (billing) =>
+                ownerLeft ? Billing.signedOut(billing) : billing,
             }),
           }
         : taken;

@@ -78,6 +78,10 @@ const renewsNow = BillingStore.use((store) =>
 
 const [, created = "", cancelled = "", resumed = ""] = lifecycle;
 
+const { created: resumedSecond } = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ created: Schema.Int }))
+)(resumed);
+
 const resumedInTheSameSecond = (cancelId: string, resumeId: string) => {
   const cancel = Schema.decodeUnknownSync(
     Schema.fromJsonString(Schema.Struct({ created: Schema.Int }))
@@ -185,6 +189,29 @@ describe("server-billing-webhook model replay", () => {
           );
 
           expect(yield* renewsNow).toBe(true);
+        })
+      )
+  );
+
+  it.effect(
+    "a deletion stored before resumes had their own rank still beats a resume in its second",
+    () =>
+      withBilling(
+        Effect.gen(function* storedDeletion() {
+          yield* addAda;
+
+          yield* SqlExecutor.use((sql) =>
+            sql.batch("storeOldDeletion", [
+              statement(
+                `INSERT INTO subscriptions (subscription_id, account_id, plan, status, period_end, cancel_at_period_end, event_created, event_rank, event_id) VALUES ('sub_1USIZh0ZnafJYNlY3wCgw7iV', ?, 'Monthly', 'canceled', ?, 0, ?, 2, 'evt_0_old_deleted')`,
+                [ada.id, DURING_PERIOD, resumedSecond]
+              ),
+            ])
+          );
+
+          yield* deliver(resumed);
+
+          expect(yield* renewsNow).toBe(null);
         })
       )
   );

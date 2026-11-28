@@ -183,7 +183,7 @@ const SubscriptionEvent = Schema.Struct({
   ...Envelope.fields,
   data: Schema.Struct({
     object: SubscriptionObject,
-    previous_attributes: Schema.optionalKey(PreviousAttributes),
+    previous_attributes: Schema.optionalKey(Schema.Unknown),
   }),
   type: SubscriptionEventType,
 });
@@ -197,22 +197,24 @@ const isCancelling = (state: {
 
 const EVENT_RANK = {
   "customer.subscription.created": 0,
-  "customer.subscription.deleted": 3,
+  "customer.subscription.deleted": 2,
   "customer.subscription.updated": 1,
 } as const;
 
-const resumes = (event: typeof SubscriptionEvent.Type) => {
-  const before = event.data.previous_attributes;
+const RESUME_RANK = 1.5;
 
-  return (
-    before !== undefined &&
-    isCancelling(before) &&
-    !isCancelling(event.data.object)
-  );
-};
+const resumes = (event: typeof SubscriptionEvent.Type) =>
+  event.type === "customer.subscription.updated" &&
+  Option.exists(
+    Schema.decodeUnknownOption(PreviousAttributes)(
+      event.data.previous_attributes
+    ),
+    isCancelling
+  ) &&
+  !isCancelling(event.data.object);
 
 const rankOf = (event: typeof SubscriptionEvent.Type) =>
-  EVENT_RANK[event.type] + (resumes(event) ? 1 : 0);
+  resumes(event) ? RESUME_RANK : EVENT_RANK[event.type];
 
 const CheckoutEvent = Schema.Struct({
   ...Envelope.fields,

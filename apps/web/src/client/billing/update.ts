@@ -108,45 +108,60 @@ export const update = (
     ClickedChoosePlan: ({ plan }) =>
       isAtRest(model.action)
         ? {
-            commands: [StartCheckout({ plan })],
+            commands: [StartCheckout({ generation: model.generation, plan })],
             model: modifyFields(model, {
               action: () => BillingAction.Redirecting(),
             }),
           }
         : { model },
     ClickedManageBilling: () =>
-      Schema.is(BillingAction.Redirecting)(model.action)
-        ? { model }
-        : {
-            commands: [OpenBillingPortal()],
+      isAtRest(model.action)
+        ? {
+            commands: [OpenBillingPortal({ generation: model.generation })],
             model: modifyFields(model, {
               action: () => BillingAction.Redirecting(),
             }),
-          },
+          }
+        : { model },
     CompletedFetchMembership: ({ generation, membership }) =>
       generation === model.generation ? fetched(model, membership) : { model },
     CompletedFetchPlans: ({ plans }) => ({
       model: modifyFields(model, { plans: () => PlansState.Loaded({ plans }) }),
     }),
-    CompletedRedirect: () => ({ model }),
-    CompletedSetInstantAlerts: ({ membership }) => ({
-      model: modifyFields(model, {
-        action: () => BillingAction.Idle(),
-        membership: () => MembershipState.Loaded({ membership }),
-      }),
+    CompletedSetInstantAlerts: ({ generation, membership }) => ({
+      model:
+        generation === model.generation
+          ? modifyFields(model, {
+              action: () => BillingAction.Idle(),
+              membership: () => MembershipState.Loaded({ membership }),
+            })
+          : model,
     }),
-    FailedBillingAction: ({ message: problem }) => ({
+    FailedBillingAction: ({ generation, message: problem }) => ({
+      model:
+        generation === model.generation
+          ? modifyFields(model, {
+              action: () => BillingAction.Problem({ message: problem }),
+            })
+          : model,
+    }),
+    ReturnedFromRedirect: () => ({
       model: modifyFields(model, {
-        action: () => BillingAction.Problem({ message: problem }),
+        action: (action) =>
+          Schema.is(BillingAction.Redirecting)(action)
+            ? BillingAction.Idle()
+            : action,
       }),
     }),
     ToggledInstantAlerts: ({ enabled }) =>
-      Schema.is(BillingAction.Saving)(model.action)
-        ? { model }
-        : {
-            commands: [SetInstantAlerts({ enabled })],
+      isAtRest(model.action)
+        ? {
+            commands: [
+              SetInstantAlerts({ enabled, generation: model.generation }),
+            ],
             model: modifyFields(model, {
               action: () => BillingAction.Saving(),
             }),
-          },
+          }
+        : { model },
   });

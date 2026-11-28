@@ -7,15 +7,21 @@ export const title =
   "Pro renewal shown on the account page as Stripe events arrive";
 
 const everyEventIn = (v: Vars) =>
-  Object.values(v.delivered).every((count) => count >= 1);
+  ["created", "cancel", "resume"].every(
+    (event) => (v.delivered[event] ?? 0) >= 1
+  );
+
+const shownAs = new Map([
+  ["cancel", "Pro, shown as ending"],
+  ["deleted", "Pro ended"],
+]);
 
 export const state = (v: Vars) => {
   if (v.stored === "none") {
     return "No Pro yet";
   }
 
-  const shown =
-    v.stored === "cancel" ? "Pro, shown as ending" : "Pro, shown as renewing";
+  const shown = shownAs.get(v.stored) ?? "Pro, shown as renewing";
 
   return everyEventIn(v)
     ? `${shown}, every event in`
@@ -35,6 +41,7 @@ export const colors = { bad: "pink", free: "tan", pro: "blue" };
 const events = new Map([
   ["cancel", 'Stripe sends "member cancelled"'],
   ["created", 'Stripe sends "subscription started"'],
+  ["deleted", 'Stripe sends "subscription ended", same second'],
   ["resume", 'Stripe sends "member resumed, same second"'],
 ]);
 

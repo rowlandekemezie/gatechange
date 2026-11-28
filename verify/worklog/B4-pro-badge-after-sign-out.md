@@ -17,3 +17,11 @@ The agent-tokens module already used this pattern. Billing did not, so the fix c
 ## Lesson
 
 A reply belongs to the request that asked for it. If a reply does not say which session it is for, a slow network can apply it to the wrong session. The model found this bug in a few states. A plain unit test did not, because unit tests deliver replies in order.
+
+## Review follow-up
+
+The first fix guarded only membership fetches. The instant-alerts save also replies with a membership, and `CompletedSetInstantAlerts` put it in place without a generation check. Toggle instant alerts, sign out while it saves, and the reply brought the Pro badge back. `SetInstantAlerts`, `StartCheckout`, and `OpenBillingPortal` now carry the generation, and so do `CompletedSetInstantAlerts` and `FailedBillingAction`. `update` drops a reply from an older generation.
+
+Billing also reset only when the session became signed out. If another account took over the session without a sign-out in this tab, the old member's plan stayed on screen until the next fetch. `GotAccountMessage` now resets billing when a signed-in owner leaves (`ownerLeft`), except when the session is signed out, because `followedBilling` resets that case already. The reset bumps the generation, so the old owner's late replies are dropped.
+
+The model now records the owner's plan in each request and has `ReaderTogglesAlerts`, `SaveFails`, and `OwnerChanges` steps. TLC breaks NoProBadgeSignedOut when a save reply skips the generation check, and it breaks BadgeTellsTruth when an owner change does not reset billing. Both hold with the fix.

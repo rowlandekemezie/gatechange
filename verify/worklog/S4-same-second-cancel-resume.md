@@ -15,3 +15,11 @@ The tiebreak now uses information from Stripe instead of chance. Each event's `d
 ## Lesson
 
 Stripe does not deliver events in order and sends no version number. Before you fall back to a random tiebreak, check what the payload already tells you. Here, the payload records what each event replaced.
+
+## Review follow-up
+
+Rows written before this fix have ranks created 0, update 1, and deleted 2. The first fix gave a resume rank 2, so a stored deletion and a new resume in the same second tied, and the event id decided. Ranks are now created 0, update 1, resume 1.5, and deleted 2. Old rows keep their meaning, and a resume sits strictly between an update and a deletion. `event_rank` is an `INTEGER` column without `STRICT`, so SQLite stores 1.5 as a `REAL`, and the row-value compare in `applySubscription` compares numbers across both types. The SQL text did not change. `EventVersion.rank` and the row schema now accept any finite number instead of only integers.
+
+The first fix also decoded `previous_attributes` strictly. A `null`, or a field of an unexpected type, made the whole event `Malformed`, so Stripe retried it until it gave up and the change was lost. The event now decodes `previous_attributes` as unknown, and the resume check parses it on its own. Anything it cannot read counts as "not a resume", so the event applies as a plain update.
+
+The `server-billing-webhook` model gained a `deleted` event in the resume's second, with the lowest event id, so only its rank can let it win. TLC breaks AccountShowsLatestChange when a resume ranks the same as a deletion, and it holds with the new ranks.

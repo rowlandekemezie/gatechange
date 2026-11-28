@@ -17,7 +17,7 @@ const SubscriptionRow = Schema.Struct({
   cancel_at_period_end: Schema.Literals([0, 1]),
   event_created: Schema.Int,
   event_id: Schema.NonEmptyString,
-  event_rank: Schema.Int,
+  event_rank: Schema.Finite,
   period_end: Schema.Finite,
   plan: Plan,
   status: SubscriptionStatus,
