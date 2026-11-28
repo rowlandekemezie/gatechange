@@ -1,4 +1,3 @@
-import { digestSourceLabels } from "@rat-stack/core/contracts";
 import type { SavedSearchValue } from "@rat-stack/core/contracts";
 import { Array, Option, pipe, Schema } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
@@ -25,13 +24,6 @@ interface SaveControlInputs {
 }
 
 const accountHref = accountRouter({ notice: "None" });
-
-export const coverageNote = (
-  labels: readonly string[] = digestSourceLabels()
-) =>
-  Array.isReadonlyArrayEmpty(labels)
-    ? "Weekly emails cover no job sources yet."
-    : `Weekly emails only list roles from ${labels.join(" and ")}. Roles from company career pages and other job sites are not included, so some weeks have no email.`;
 
 export const searchLabel = (search: SavedSearchValue) => {
   const filters = boardFiltersOf(search);
@@ -99,10 +91,7 @@ export const saveSearchControl = defineView<
     : h.div(
         [h.Class("save-search-row")],
         Schema.is(SessionState.SignedIn)(session)
-          ? [
-              ...signedInControl(model, filters, h),
-              h.span([h.Class("save-search-note")], [coverageNote()]),
-            ]
+          ? signedInControl(model, filters, h)
           : [
               h.a(
                 [h.Class("save-search-note"), h.Href(accountHref)],
@@ -163,7 +152,7 @@ export const savedSearchesPanel = defineView<ModelValue, MessageValue>(
                   h.p(
                     [h.Class("account-lede")],
                     [
-                      `No saved searches yet. Pick roles and places on the board, then choose “Email me new matches weekly”. ${coverageNote()}`,
+                      "No saved searches yet. Pick roles and places on the board, then choose “Email me new matches weekly”.",
                     ]
                   ),
                 ]
@@ -171,7 +160,7 @@ export const savedSearchesPanel = defineView<ModelValue, MessageValue>(
                   h.p(
                     [h.Class("account-lede")],
                     [
-                      `Once a week we email you roles that are new since your last digest, but only if there are any. ${coverageNote()} Every email has an unsubscribe link.`,
+                      "Once a week we email you new roles that match, if there are any. Every email has an unsubscribe link.",
                     ]
                   ),
                   h.ul(
