@@ -584,6 +584,21 @@ const unstrippedPart = (text: string, noise: RegExp) =>
 const unstrippedFingerprintOf = (job: Pick<JobValue, "company" | "title">) =>
   `${unstrippedPart(job.company, /[^\p{L}\p{M}\p{N}+#]+/gu)}|${unstrippedPart(job.title, /[^\p{L}\p{M}\p{N}+#|]+/gu)}`;
 
+const stintFold = {
+  orphanIsLater: `(excluded.stint_started_at > intel_history.stint_started_at
+    OR (excluded.stint_started_at = intel_history.stint_started_at AND excluded.last_seen_at > intel_history.last_seen_at))`,
+  orphanPreviousIsLater: `COALESCE(excluded.previous_ended_at, -1) > COALESCE(intel_history.previous_ended_at, -1)`,
+  overlaps: `(intel_history.stint_started_at <= excluded.last_seen_at
+    AND excluded.stint_started_at <= intel_history.last_seen_at
+    AND MAX(COALESCE(intel_history.previous_ended_at, -1), COALESCE(excluded.previous_ended_at, -1))
+      < MIN(intel_history.stint_started_at, excluded.stint_started_at))`,
+};
+
+const takesOrphanPrevious = `CASE
+    WHEN ${stintFold.overlaps} THEN ${stintFold.orphanPreviousIsLater}
+    ELSE ${stintFold.orphanIsLater}
+  END`;
+
 const rekeyFromStatements = (
   job: Sighted,
   previous: string,
@@ -625,7 +640,11 @@ ON CONFLICT (company_slug, fingerprint) DO UPDATE SET
     ELSE intel_history.company
   END,
   first_seen_at = MIN(intel_history.first_seen_at, excluded.first_seen_at),
-  stint_started_at = MIN(intel_history.stint_started_at, excluded.stint_started_at),
+  stint_started_at = CASE
+    WHEN ${stintFold.overlaps} THEN MIN(intel_history.stint_started_at, excluded.stint_started_at)
+    WHEN ${stintFold.orphanIsLater} THEN excluded.stint_started_at
+    ELSE intel_history.stint_started_at
+  END,
   last_seen_at = MAX(intel_history.last_seen_at, excluded.last_seen_at),
   last_seen_feed = CASE
     WHEN intel_history.last_seen_at < excluded.last_seen_at THEN excluded.last_seen_feed
@@ -633,8 +652,8 @@ ON CONFLICT (company_slug, fingerprint) DO UPDATE SET
     ELSE intel_history.last_seen_feed
   END,
   reposts = MAX(intel_history.reposts, excluded.reposts),
-  previous_started_at = COALESCE(intel_history.previous_started_at, excluded.previous_started_at),
-  previous_ended_at = COALESCE(intel_history.previous_ended_at, excluded.previous_ended_at)`,
+  previous_started_at = CASE WHEN ${takesOrphanPrevious} THEN excluded.previous_started_at ELSE intel_history.previous_started_at END,
+  previous_ended_at = CASE WHEN ${takesOrphanPrevious} THEN excluded.previous_ended_at ELSE intel_history.previous_ended_at END`,
       [current, slug, previous, ...sibling]
     ),
     statement(

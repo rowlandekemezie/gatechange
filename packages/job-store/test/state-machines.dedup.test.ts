@@ -82,6 +82,26 @@ const keysIn = (table: "intel_history" | "job_history") =>
     )
   ).pipe(Effect.map((rows) => rows.map((row) => row.fingerprint)));
 
+const IntelRow = Schema.Struct({
+  fingerprint: Schema.String,
+  first_seen_at: Schema.Number,
+  last_seen_at: Schema.Number,
+  previous_ended_at: Schema.NullOr(Schema.Number),
+  previous_started_at: Schema.NullOr(Schema.Number),
+  reposts: Schema.Number,
+  stint_started_at: Schema.Number,
+});
+
+const intelRows = SqlExecutor.use((sql) =>
+  sql.all(
+    "intel",
+    statement(
+      "SELECT fingerprint, first_seen_at, stint_started_at, last_seen_at, reposts, previous_started_at, previous_ended_at FROM intel_history ORDER BY fingerprint"
+    ),
+    IntelRow
+  )
+);
+
 describe("server dedup fingerprint", () => {
   it.effect("two companies written in another script stay two roles", () =>
     withStore(
@@ -338,6 +358,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?), (?, ?, 'Acme Cloud', ?, ?, ?, ?, 0, NULL,
 VALUES ('acmetm|engineeringmanager', ?, ?, ?, 4, 2)`,
               [NOW - 20 * DAY, NOW - DAY, role.feed]
             ),
+            statement(
+              `INSERT INTO intel_history (company_slug, fingerprint, company, first_seen_at, stint_started_at, last_seen_at, last_seen_feed, reposts)
+VALUES (?, 'acmetm|engineeringmanager', ?, ?, ?, ?, ?, 2)`,
+              [
+                Option.getOrElse(companySlugOf(role.company), () => ""),
+                role.company,
+                NOW - 20 * DAY,
+                NOW - 10 * DAY,
+                NOW - DAY,
+                role.feed,
+              ]
+            ),
           ]);
 
           yield* store.replaceFeed(role.feed, [role], NOW);
@@ -345,9 +377,107 @@ VALUES ('acmetm|engineeringmanager', ?, ?, ?, 4, 2)`,
           expect(yield* keysIn("job_history")).toEqual([
             "acme|engineeringmanager",
           ]);
+          expect(yield* intelRows).toMatchObject([
+            {
+              fingerprint: "acme|engineeringmanager",
+              first_seen_at: NOW - 20 * DAY,
+              reposts: 2,
+              stint_started_at: NOW - 10 * DAY,
+            },
+          ]);
           expect(
             Option.getOrUndefined(yield* store.historyOf(role))
           ).toMatchObject({ firstSeenAt: NOW - 20 * DAY, reposts: 2 });
+        })
+      )
+  );
+
+  it.effect(
+    "folding an older orphan into a reopened row keeps the stints apart",
+    () =>
+      withStore(
+        Effect.gen(function* reopened() {
+          const sql = yield* SqlExecutor;
+          const store = yield* JobStore;
+          const role = job("a", "Acme|Cloud", "VP Engineering");
+          const slug = Option.getOrElse(companySlugOf(role.company), () => "");
+          const survivor = fingerprintOf(role);
+
+          yield* sql.batch("seedHistory", [
+            statement(
+              `INSERT INTO intel_history (company_slug, fingerprint, company, first_seen_at, stint_started_at, last_seen_at, last_seen_feed, reposts, previous_started_at, previous_ended_at)
+VALUES (?, 'acme|cloud|vpengineering', ?, ?, ?, ?, ?, 0, NULL, NULL), (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+              [
+                slug,
+                role.company,
+                NOW - 25 * DAY,
+                NOW - 25 * DAY,
+                NOW - 15 * DAY,
+                role.feed,
+                slug,
+                survivor,
+                role.company,
+                NOW - 30 * DAY,
+                NOW - 5 * DAY,
+                NOW - DAY,
+                role.feed,
+                NOW - 30 * DAY,
+                NOW - 20 * DAY,
+              ]
+            ),
+          ]);
+
+          yield* store.replaceFeed(role.feed, [role], NOW);
+
+          expect(yield* intelRows).toEqual([
+            {
+              fingerprint: survivor,
+              first_seen_at: NOW - 30 * DAY,
+              last_seen_at: NOW,
+              previous_ended_at: NOW - 20 * DAY,
+              previous_started_at: NOW - 30 * DAY,
+              reposts: 1,
+              stint_started_at: NOW - 5 * DAY,
+            },
+          ]);
+        })
+      )
+  );
+
+  it.effect(
+    "intel history under a live sibling's key is neither moved nor deleted",
+    () =>
+      withStore(
+        Effect.gen(function* liveSibling() {
+          const sql = yield* SqlExecutor;
+          const store = yield* JobStore;
+          const plain = job("c", "Acme", "Engineering Manager, C", "Lever");
+          const plus = job("cpp", "Acme", "Engineering Manager, C++");
+          const slug = Option.getOrElse(companySlugOf(plain.company), () => "");
+
+          yield* store.replaceFeed(plain.feed, [plain], NOW - DAY);
+          yield* sql.batch("seedIntel", [
+            statement(
+              "UPDATE intel_history SET first_seen_at = ?, stint_started_at = ?, reposts = 3 WHERE company_slug = ? AND fingerprint = ?",
+              [NOW - 40 * DAY, NOW - 9 * DAY, slug, "acme|engineeringmanagerc"]
+            ),
+          ]);
+          yield* store.replaceFeed(plus.feed, [plus], NOW);
+
+          expect(yield* intelRows).toMatchObject([
+            {
+              fingerprint: "acme|engineeringmanagerc",
+              first_seen_at: NOW - 40 * DAY,
+              reposts: 3,
+              stint_started_at: NOW - 9 * DAY,
+            },
+            {
+              fingerprint: "acme|engineeringmanagerc++",
+              first_seen_at: NOW,
+              reposts: 0,
+              stint_started_at: NOW,
+            },
+          ]);
         })
       )
   );
