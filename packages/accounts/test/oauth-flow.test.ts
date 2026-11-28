@@ -115,6 +115,8 @@ const Registered = Schema.Struct({ client_id: Schema.String });
 
 const Redirect = Schema.Struct({ url: Schema.String });
 
+const AccessOnly = Schema.Struct({ access_token: Schema.String });
+
 const Tokens = Schema.Struct({
   access_token: Schema.String,
   expires_in: Schema.Finite,
@@ -184,7 +186,11 @@ const register = (auth: Auth) =>
     fetchSite: "cross-site",
   }).pipe(Effect.flatMap(jsonOf(Registered)));
 
-const authorizePath = (clientId: string, challenge: string) =>
+const authorizePath = (
+  clientId: string,
+  challenge: string,
+  scope = "mcp offline_access"
+) =>
   `/api/auth/oauth2/authorize?${new URLSearchParams({
     client_id: clientId,
     code_challenge: challenge,
@@ -192,7 +198,7 @@ const authorizePath = (clientId: string, challenge: string) =>
     redirect_uri: REDIRECT_URI,
     resource: RESOURCE,
     response_type: "code",
-    scope: "mcp offline_access",
+    scope,
     state: "state-1",
   }).toString()}`;
 
@@ -512,6 +518,55 @@ describe("MCP OAuth provider", () => {
         expect(
           (yield* refresh(auth, client_id, tokens.refresh_token)).status
         ).toBe(400);
+      })
+  );
+
+  it.effect(
+    "signing out revokes an access token granted without offline access",
+    () =>
+      Effect.gen(function* signedOutAccessOnly() {
+        const { auth, database, sent } = makeAuth();
+        const { client_id } = yield* register(auth);
+        const { challenge, verifier } = yield* pkce;
+        const cookie = yield* signIn(auth, sent, "member@example.com");
+
+        const consent = yield* call(
+          auth,
+          authorizePath(client_id, challenge, "mcp"),
+          { cookie }
+        );
+
+        const consentUrl = new URL(
+          consent.headers.get("location") ?? "",
+          ORIGIN
+        );
+
+        const approved = yield* call(auth, "/api/auth/oauth2/consent", {
+          body: JSON.stringify({
+            accept: true,
+            oauth_query: consentUrl.search.slice(1),
+          }),
+          cookie,
+        }).pipe(Effect.flatMap(jsonOf(Redirect)));
+
+        const tokens = yield* tokenRequest(auth, {
+          client_id,
+          code: new URL(approved.url).searchParams.get("code") ?? "",
+          code_verifier: verifier,
+          grant_type: "authorization_code",
+          redirect_uri: REDIRECT_URI,
+        }).pipe(Effect.flatMap(jsonOf(AccessOnly)));
+
+        expect(yield* holderOf(auth, tokens.access_token)).not.toBeNull();
+        expect((yield* signOut(auth, cookie)).status).toBe(200);
+        expect(yield* holderOf(auth, tokens.access_token)).toBeNull();
+        expect(
+          database
+            .prepare(
+              'SELECT count(*) AS live FROM "oauthAccessToken" WHERE "revoked" IS NULL'
+            )
+            .get()?.live
+        ).toBe(0);
       })
   );
 
