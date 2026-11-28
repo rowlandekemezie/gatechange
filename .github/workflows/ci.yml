@@ -58,6 +58,8 @@ jobs:
 
       - name: Check, test, build
         shell: bash
+        env:
+          TURBO_FORCE: "true"
         run: |
           set -o pipefail
           pnpm turbo run check test build --concurrency=1 --continue --output-logs=errors-only --summarize 2>&1 | tee ci.log
