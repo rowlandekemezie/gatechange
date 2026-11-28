@@ -65,6 +65,15 @@ export const bandLabel = (band: SalaryBandValue) =>
     ? `${band.currency} ${thousands(band.max)}`
     : `${band.currency} ${thousands(band.min)} to ${thousands(band.max)}`;
 
+const ANNUAL_PERIOD =
+  /[\s,]*(?:(?:\/|\bper\b|\ba\b)\s*)?\b(?:year(?:ly)?|yr|annum|annual(?:ly)?)\.?\s*$/iu;
+
+export const statedPayLabel = (salary: string) => {
+  const label = salary.replace(ANNUAL_PERIOD, "");
+
+  return label.length > 0 ? label : salary;
+};
+
 export const teamSizeLabel = (size: number) =>
   size === 1 ? "1 person" : `${size} people`;
 

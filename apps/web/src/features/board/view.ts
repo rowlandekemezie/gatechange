@@ -32,6 +32,7 @@ import {
   roleHubTitle,
   seniorityChip,
   sourceLabel,
+  statedPayLabel,
   statusLabel,
   thousands,
 } from "../../client/board/copy.js";
@@ -557,7 +558,9 @@ const payTag = (
   pipe(
     Option.fromNullishOr(job.enrichment?.salary),
     Option.map(bandLabel),
-    Option.orElse(() => Option.fromNullishOr(job.salary)),
+    Option.orElse(() =>
+      Option.map(Option.fromNullishOr(job.salary), statedPayLabel)
+    ),
     Option.match({
       onNone: () => [],
       onSome: (pay) => [h.span([h.Class("job-pay")], [pay])],
@@ -616,7 +619,9 @@ const rolePay = (h: HtmlBuilder<MessageValue>, job: ListedJobValue) =>
     Option.fromNullishOr(job.enrichment?.salary),
     Option.map((band) => payFloor(band.currency, band.min)),
     Option.orElse(() =>
-      Option.map(Option.fromNullishOr(job.salary), statedFloor)
+      Option.map(Option.fromNullishOr(job.salary), (salary) =>
+        statedFloor(statedPayLabel(salary))
+      )
     ),
     Option.match({
       onNone: () => [],
