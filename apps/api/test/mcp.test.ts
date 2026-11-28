@@ -1517,9 +1517,11 @@ const toolArguments = {
   >
 >;
 
-const freeTools: ReadonlySet<string> = new Set(
-  freeAgentCapabilities.map(({ contract }) => contract.name)
-);
+const freeTools: ReadonlySet<string> = new Set([
+  "boardStats",
+  "getJob",
+  "listJobs",
+]);
 
 describe("tool access over MCP", () => {
   it.effect.prop(
