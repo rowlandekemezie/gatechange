@@ -16,8 +16,6 @@ export const SignInState = defineTaggedUnion({
   Sent: { email: Schema.String },
 });
 
-export type SignInStateValue = typeof SignInState.Type;
-
 export const LinkOutcome = Schema.Literals([
   "Sent",
   "Invalid",

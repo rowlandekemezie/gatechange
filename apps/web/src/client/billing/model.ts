@@ -19,8 +19,6 @@ export const PlansState = defineTaggedUnion({
   Loading: {},
 });
 
-export type PlansStateValue = typeof PlansState.Type;
-
 export const BillingAction = defineTaggedUnion({
   Idle: {},
   Problem: { message: Schema.String },

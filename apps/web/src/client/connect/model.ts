@@ -40,8 +40,6 @@ export const ConnectState = defineTaggedUnion({
   Ready: { client: ClientName, request: ConnectRequest },
 });
 
-export type ConnectStateValue = typeof ConnectState.Type;
-
 export const Model = Schema.Struct({ state: ConnectState });
 
 export type ModelValue = typeof Model.Type;

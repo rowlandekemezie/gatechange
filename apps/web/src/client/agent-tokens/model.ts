@@ -18,8 +18,6 @@ export const IssueState = defineTaggedUnion({
   Refused: { problem: IssueProblem },
 });
 
-export type IssueStateValue = typeof IssueState.Type;
-
 export const Model = Schema.Struct({
   active: Schema.Boolean,
   generation: Schema.Finite,
