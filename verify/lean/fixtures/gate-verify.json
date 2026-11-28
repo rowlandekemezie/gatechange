@@ -3223,6 +3223,16 @@
       "title": "VP | Engineering",
       "fingerprint": "acmecloud|vp|engineering",
       "company": "Acme Cloud"
+    },
+    {
+      "title": "Engineering Manager",
+      "fingerprint": "acme|engineeringmanager",
+      "company": "Acme™"
+    },
+    {
+      "title": "Director®, Platform",
+      "fingerprint": "acme|directorplatform",
+      "company": "Acme℠"
     }
   ],
   "feeds": [

@@ -89,18 +89,17 @@ export const selectDueFeeds = (
   states: readonly FeedStateValue[],
   now: number,
   limit: number
-): readonly FeedRef[] =>
-  pipe(
+): readonly FeedRef[] => {
+  const stateByKey = new Map(states.map((state) => [state.key, state]));
+
+  return pipe(
     catalog,
     Array.map(
-      (feed) =>
-        [
-          feed,
-          Array.findFirst(states, (state) => state.key === feed.key),
-        ] as const
+      (feed) => [feed, Option.fromNullishOr(stateByKey.get(feed.key))] as const
     ),
     Array.filter(([feed, state]) => isFeedDue(feed, state, now)),
     (entries) => entries.toSorted(lastAttemptOrder),
     Array.take(Math.max(0, limit)),
     Array.map(([feed]) => feed)
   );
+};
