@@ -2,6 +2,7 @@ import { format } from "node:util";
 
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import { createLogger } from "better-auth";
+import { Schema } from "effect";
 import { vi } from "vitest";
 
 import { authLogger } from "../src/auth-logger.js";
@@ -112,4 +113,89 @@ describe("better-auth log privacy", () => {
       "WARNING_CODE"
     );
   });
+});
+
+const Recipient = Schema.Struct({
+  domain: Schema.String.check(
+    Schema.isPattern(/^[a-z0-9-]{1,12}\.[a-z]{2,6}$/u)
+  ),
+  local: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._%+-]{1,24}$/u)),
+});
+
+const FailureLayer = Schema.Struct({
+  kind: Schema.Literals(["Error", "SendEmailError", "plain"]),
+  slot: Schema.Literals(["message", "code", "name", "_tag", "recipient"]),
+});
+
+interface ProviderFailure {
+  readonly cause?: FailureChain;
+  readonly code: string;
+}
+
+type FailureChain = Error | ProviderFailure;
+
+const wrapped = (
+  cause: FailureChain,
+  email: string,
+  { kind, slot }: typeof FailureLayer.Type
+): FailureChain => {
+  const fields = { code: "E_DELIVERY_FAILED", [slot]: `to ${email}` };
+
+  if (kind === "SendEmailError") {
+    return new SendEmailError({ message: "send failed", ...fields, cause });
+  }
+
+  if (kind === "Error") {
+    return Object.assign(new Error("send failed"), fields, { cause });
+  }
+
+  return { ...fields, cause };
+};
+
+const failureOf = (
+  email: string,
+  layers: readonly (typeof FailureLayer.Type)[]
+) => {
+  let failure: FailureChain = { code: "E_DELIVERY_FAILED" };
+
+  for (const layer of layers.toReversed()) {
+    failure = wrapped(failure, email, layer);
+  }
+
+  return failure;
+};
+
+describe("a failed send", () => {
+  it.prop(
+    "never writes the recipient's address to the auth log, whatever shape the failure takes",
+    {
+      inMessage: Schema.Boolean,
+      layers: Schema.NonEmptyArray(FailureLayer).check(Schema.isMaxLength(4)),
+      level: Schema.Literals(["error", "warn"]),
+      recipient: Recipient,
+    },
+    ({ inMessage, layers, level, recipient }) => {
+      const email = `${recipient.local}@${recipient.domain}`;
+
+      const printed = [
+        vi.spyOn(console, "error").mockImplementation(() => {}),
+        vi.spyOn(console, "warn").mockImplementation(() => {}),
+      ];
+
+      createLogger(authLogger)[level](
+        inMessage ? `magic link to ${email} failed` : "magic link send failed",
+        failureOf(email, layers),
+        email
+      );
+
+      const logged = printed
+        .flatMap((spy) => spy.mock.calls.map((args) => format(...args)))
+        .join("\n");
+
+      vi.restoreAllMocks();
+
+      expect(logged).toContain("[redacted email]");
+      expect(logged).not.toContain(email);
+    }
+  );
 });

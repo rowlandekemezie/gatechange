@@ -5,7 +5,7 @@ import {
   ANONYMOUS_MCP_CALLS_PER_MINUTE,
   TOKEN_MCP_CALLS_PER_MINUTE,
 } from "@rat-stack/core";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { vi } from "vitest";
 
 import {
@@ -140,6 +140,8 @@ const brokenMcpCall = (
     ...credentials,
     "cf-connecting-ip": address,
   }).pipe(Effect.map(({ response }) => response));
+
+const Octet = Schema.Int.check(Schema.isBetween({ maximum: 255, minimum: 0 }));
 
 const bodyOf = (response: Response) =>
   Effect.promise(
@@ -658,6 +660,65 @@ describe("edge routing", () => {
 
         expect(response.status).toBe(200);
       })
+    );
+
+    it.effect.prop(
+      "answers an agent from the backend whatever way the binding fails",
+      {
+        failure: Schema.Literals(["rejected", "timedOut", "thrown"]),
+        octets: Schema.Tuple([Octet, Octet, Octet, Octet]),
+        token: Schema.Boolean,
+      },
+      ({ failure, octets, token }) =>
+        Effect.gen(function* anyFailure() {
+          vi.spyOn(console, "log").mockImplementation(() => {});
+
+          const site = edge();
+
+          const failing = {
+            // @effect-diagnostics-next-line asyncFunction:off -- Fakes the Promise-returning Rate Limiting binding.
+            rejected: async () =>
+              await Promise.reject(new Error("binding down")),
+            thrown: () => {
+              throw new TypeError("limit is not a function");
+            },
+            // @effect-diagnostics-next-line asyncFunction:off -- Fakes the Promise-returning Rate Limiting binding.
+            timedOut: async () =>
+              await Promise.reject(
+                new DOMException("limit timed out", "TimeoutError")
+              ),
+          }[failure];
+
+          const broken = { limit: failing };
+
+          const headers = new Headers({ "cf-connecting-ip": octets.join(".") });
+
+          if (token) {
+            headers.set("authorization", "Bearer t");
+          }
+
+          const response = yield* Effect.promise(
+            // @effect-diagnostics-next-line asyncFunction:off -- The edge Worker's fetch is Promise-based.
+            async () =>
+              await worker.fetch(
+                new Request("https://jobs.example/mcp", {
+                  headers,
+                  method: "POST",
+                }),
+                {
+                  ...site.bindings,
+                  MCP_ANONYMOUS_LIMIT: broken,
+                  MCP_TOKEN_LIMIT: broken,
+                },
+                site.lifetime
+              )
+          );
+
+          expect(response.status).toBe(200);
+          expect(site.seen).toStrictEqual([
+            { binding: "BACKEND", path: "/mcp" },
+          ]);
+        })
     );
   });
 

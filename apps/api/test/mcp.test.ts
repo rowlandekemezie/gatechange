@@ -1484,3 +1484,79 @@ describe("board over MCP", () => {
       }).pipe(Effect.scoped)
   );
 });
+
+const credentials = {
+  agentFree: { authorization: `Bearer ${FREE_SECRET}`, holdsPro: false },
+  agentPro: { authorization: `Bearer ${PRO_SECRET}`, holdsPro: true },
+  none: { authorization: undefined, holdsPro: false },
+  oauthFree: { authorization: `Bearer ${OAUTH_FREE}`, holdsPro: false },
+  oauthPro: { authorization: `Bearer ${OAUTH_PRO}`, holdsPro: true },
+} as const;
+
+const toolArguments = {
+  boardStats: {},
+  deleteSearch: { id: "s1" },
+  getJob: { id: "g:1" },
+  listJobs: listQuery,
+  noteTrackedJob: { jobId: "g:1", notes: "" },
+  saveSearch: {
+    filters: { regions: ["RemoteCanada"], roles: ["Director"], search: "" },
+  },
+  savedSearches: {},
+  trackJob: {
+    jobId: "g:1",
+    snapshot: { company: "Acme", location: "Remote", title: "VP", url: "" },
+    stage: "Saved",
+  },
+  trackedJobs: {},
+  untrackJob: { jobId: "g:1" },
+} satisfies Readonly<
+  Record<
+    (typeof agentCapabilities)[number]["contract"]["name"],
+    Schema.JsonObject
+  >
+>;
+
+const freeTools: ReadonlySet<string> = new Set([
+  "boardStats",
+  "getJob",
+  "listJobs",
+]);
+
+describe("tool access over MCP", () => {
+  it.effect.prop(
+    "a caller may call a tool exactly when the tool is free or the account is Pro",
+    {
+      credential: Schema.Literals([
+        "agentFree",
+        "agentPro",
+        "none",
+        "oauthFree",
+        "oauthPro",
+      ]),
+      tool: Schema.Literals(
+        agentCapabilities.map(({ contract }) => contract.name)
+      ),
+    },
+    ({ credential, tool }) =>
+      Effect.gen(function* toolAccess() {
+        const { send } = yield* fixture;
+        const { authorization, holdsPro } = credentials[credential];
+
+        const result = yield* client(send, authorization).tool(
+          tool,
+          toolArguments[tool]
+        );
+
+        const refused =
+          result.isError === true &&
+          [UNAUTHORIZED_MESSAGE, "Gate Change Pro"].some((refusal) =>
+            textOf(result).includes(refusal)
+          );
+
+        expect(refused, textOf(result)).toBe(
+          !(freeTools.has(tool) || holdsPro)
+        );
+      }).pipe(Effect.scoped)
+  );
+});

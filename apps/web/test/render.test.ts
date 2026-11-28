@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { SITE_NAME, SOURCE_REPOSITORY_URL } from "@rat-stack/core/contracts";
+import {
+  SITE_NAME,
+  SitemapJob,
+  SOURCE_REPOSITORY_URL,
+} from "@rat-stack/core/contracts";
 import type {
   JobDetailValue,
   JobPageValue,
@@ -1365,4 +1369,30 @@ describe("share and install metadata", () => {
       manifest.icons.filter((icon) => !publicFiles.has(icon.src))
     ).toStrictEqual([]);
   });
+});
+
+describe("sitemap of any board", () => {
+  it.prop(
+    "never lists a single job page",
+    {
+      jobs: Schema.Array(
+        Schema.Struct({
+          ...SitemapJob.fields,
+          firstSeenAt: Schema.Int.check(
+            Schema.isBetween({ maximum: 4_102_444_800_000, minimum: 0 })
+          ),
+        })
+      ),
+    },
+    ({ jobs }) => {
+      const paths = [...sitemapXml(ORIGIN, jobs).matchAll(LOC)].map(
+        (match) => new URL(match.groups?.loc ?? "").pathname
+      );
+
+      expect(paths).toContain("/");
+      expect(paths.filter((path) => path.startsWith("/jobs/"))).toStrictEqual(
+        []
+      );
+    }
+  );
 });
