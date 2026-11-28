@@ -60,7 +60,19 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          pnpm turbo run check test build --concurrency=1 --continue --output-logs=errors-only 2>&1 | tee ci.log
+          pnpm turbo run check test build --concurrency=1 --continue --output-logs=errors-only --summarize 2>&1 | tee ci.log
+
+      - name: Report task timings
+        if: always()
+        shell: bash
+        run: |
+          summary=$(ls -t .turbo/runs/*.json 2>/dev/null | head -1)
+          if [ -z "$summary" ]; then exit 0; fi
+          {
+            echo '| Task | Cache | Seconds |'
+            echo '| --- | --- | ---: |'
+            jq -r '.tasks[] | select(.execution) | [.taskId, .cache.status, ((.execution.endTime - .execution.startTime) / 100 | round / 10)] | "| \(.[0]) | \(.[1]) | \(.[2]) |"' "$summary"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Report failures on the commit
         if: failure()
