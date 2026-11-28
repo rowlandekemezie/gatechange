@@ -202,4 +202,153 @@ VALUES (?, 'thepokmoncompany|engineeringmanager', ?, ?, ?, ?, ?, 2)`,
         })
       )
   );
+
+  it.effect(
+    "a new role whose old key is a live sibling's key leaves that sibling's history alone",
+    () =>
+      withStore(
+        Effect.gen(function* sibling() {
+          const store = yield* JobStore;
+          const plain = job("c", "Acme", "Engineering Manager, C", "Lever");
+          const plus = job("cpp", "Acme", "Engineering Manager, C++");
+
+          yield* store.replaceFeed(plain.feed, [plain], NOW - 3 * DAY);
+          yield* store.replaceFeed(plus.feed, [plus], NOW);
+
+          expect(yield* keysIn("job_history")).toEqual([
+            "acme|engineeringmanagerc",
+            "acme|engineeringmanagerc++",
+          ]);
+          expect(yield* keysIn("intel_history")).toEqual([
+            "acme|engineeringmanagerc",
+            "acme|engineeringmanagerc++",
+          ]);
+          expect(
+            Option.getOrUndefined(yield* store.historyOf(plain))
+          ).toMatchObject({ firstSeenAt: NOW - 3 * DAY });
+          expect(
+            Option.getOrUndefined(yield* store.historyOf(plus))
+          ).toMatchObject({ firstSeenAt: NOW });
+        })
+      )
+  );
+
+  it.effect("two old keys that now share a key fold into one history row", () =>
+    withStore(
+      Effect.gen(function* fold() {
+        const sql = yield* SqlExecutor;
+        const store = yield* JobStore;
+        const role = job("a", "Acme|Cloud", "VP Engineering");
+        const slug = Option.getOrElse(companySlugOf(role.company), () => "");
+        const orphan = "acme|cloud|vpengineering";
+        const survivor = fingerprintOf(role);
+
+        expect(survivor).toBe("acmecloud|vpengineering");
+
+        yield* sql.batch("seedHistory", [
+          statement(
+            `INSERT INTO job_history (fingerprint, first_seen_at, last_seen_at, last_seen_feed, sightings, reposts)
+VALUES (?, ?, ?, ?, 5, 1), (?, ?, ?, ?, 3, 0)`,
+            [
+              orphan,
+              NOW - 30 * DAY,
+              NOW - DAY,
+              role.feed,
+              survivor,
+              NOW - 10 * DAY,
+              NOW - DAY,
+              role.feed,
+            ]
+          ),
+          statement(
+            `INSERT INTO intel_history (company_slug, fingerprint, company, first_seen_at, stint_started_at, last_seen_at, last_seen_feed, reposts, previous_started_at, previous_ended_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?), (?, ?, 'Acme Cloud', ?, ?, ?, ?, 0, NULL, NULL)`,
+            [
+              slug,
+              orphan,
+              role.company,
+              NOW - 30 * DAY,
+              NOW - 12 * DAY,
+              NOW - DAY,
+              role.feed,
+              NOW - 30 * DAY,
+              NOW - 20 * DAY,
+              slug,
+              survivor,
+              NOW - 10 * DAY,
+              NOW - 10 * DAY,
+              NOW - DAY,
+              role.feed,
+            ]
+          ),
+        ]);
+
+        yield* store.replaceFeed(role.feed, [role], NOW);
+
+        expect(yield* keysIn("job_history")).toEqual([survivor]);
+        expect(yield* keysIn("intel_history")).toEqual([survivor]);
+        expect(Option.getOrUndefined(yield* store.historyOf(role))).toEqual({
+          firstSeenAt: NOW - 30 * DAY,
+          lastSeenAt: NOW,
+          reposts: 1,
+          sightings: 6,
+        });
+
+        const [intel] = yield* sql.all(
+          "intel",
+          statement(
+            "SELECT first_seen_at, stint_started_at, reposts, previous_started_at, previous_ended_at FROM intel_history"
+          ),
+          Schema.Struct({
+            first_seen_at: Schema.Number,
+            previous_ended_at: Schema.NullOr(Schema.Number),
+            previous_started_at: Schema.NullOr(Schema.Number),
+            reposts: Schema.Number,
+            stint_started_at: Schema.Number,
+          })
+        );
+
+        expect(intel).toEqual({
+          first_seen_at: NOW - 30 * DAY,
+          previous_ended_at: NOW - 20 * DAY,
+          previous_started_at: NOW - 30 * DAY,
+          reposts: 1,
+          stint_started_at: NOW - 12 * DAY,
+        });
+      })
+    )
+  );
+
+  it.effect(
+    "a trademark role keyed by the first Unicode rule moves back to its plain key",
+    () =>
+      withStore(
+        Effect.gen(function* trademark() {
+          const sql = yield* SqlExecutor;
+          const store = yield* JobStore;
+          const role = job("a", "Acme™", "Engineering Manager");
+
+          expect(fingerprintOf(role)).toBe(
+            fingerprintOf({ company: "Acme", title: role.title })
+          );
+
+          yield* sql.batch("seedHistory", [
+            statement(
+              `INSERT INTO job_history (fingerprint, first_seen_at, last_seen_at, last_seen_feed, sightings, reposts)
+VALUES ('acmetm|engineeringmanager', ?, ?, ?, 4, 2)`,
+              [NOW - 20 * DAY, NOW - DAY, role.feed]
+            ),
+          ]);
+
+          yield* store.replaceFeed(role.feed, [role], NOW);
+
+          expect(yield* keysIn("job_history")).toEqual([
+            "acme|engineeringmanager",
+          ]);
+          expect(
+            Option.getOrUndefined(yield* store.historyOf(role))
+          ).toMatchObject({ firstSeenAt: NOW - 20 * DAY, reposts: 2 });
+        })
+      )
+  );
 });

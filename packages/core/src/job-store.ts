@@ -71,8 +71,14 @@ const companyNoise = /[^\p{L}\p{M}\p{N}+#]+/gu;
 
 const titleNoise = /[^\p{L}\p{M}\p{N}+#|]+/gu;
 
+const trademarks = /[™℠®]/gu;
+
 const fingerprintPart = (text: string, noise: RegExp) =>
-  text.normalize("NFKC").toLowerCase().replaceAll(noise, "");
+  text
+    .replaceAll(trademarks, "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replaceAll(noise, "");
 
 export const fingerprintOf = (job: Pick<JobValue, "company" | "title">) =>
   `${fingerprintPart(job.company, companyNoise)}|${fingerprintPart(job.title, titleNoise)}`;

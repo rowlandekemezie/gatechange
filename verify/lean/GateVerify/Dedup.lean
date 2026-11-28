@@ -7,8 +7,12 @@ namespace GateVerify.Dedup
 
 /-- Letters and digits in any script, plus `+` and `#`. Lean has no Unicode tables, so every
 non-ASCII code point stands in for a letter or digit here. The TypeScript applies NFKC and keeps
-`\p{L}`, `\p{M}` and `\p{N}`; the drift fixtures use only lowercase letters outside ASCII. -/
-def isWord (c : Char) : Bool := c.isLower || c.isDigit || c == '+' || c == '#' || c.val > 127
+`\p{L}`, `\p{M}` and `\p{N}`; the drift fixtures use only lowercase letters outside ASCII.
+The TypeScript strips `™`, `℠` and `®` before NFKC, which would turn `™` into `tm`. -/
+def isTrademark (c : Char) : Bool := c == '™' || c == '℠' || c == '®'
+
+def isWord (c : Char) : Bool :=
+  (c.isLower || c.isDigit || c == '+' || c == '#' || c.val > 127) && !isTrademark c
 
 def cleanCompany (s : String) : List Char := (s.toList.map Char.toLower).filter isWord
 
@@ -215,6 +219,12 @@ theorem fixed_separates_collisions :
     fingerprint "Acme | Labs" "Engineering Manager" ≠ fingerprint "Acme" "Labs | Engineering Manager" ∧
     fingerprint "株式会社メルカリ" "Engineering Manager" ≠ fingerprint "ソニー株式会社" "Engineering Manager" ∧
     fingerprint "Acme" "Engineering Manager, C++" ≠ fingerprint "Acme" "Engineering Manager, C" := by
+  decide
+
+/-- A trademark sign never splits a company or title from its plain spelling. -/
+theorem trademark_ignored :
+    fingerprint "Acme™" "Engineering Manager" = fingerprint "Acme" "Engineering Manager" ∧
+    fingerprint "Acme℠" "Director®, Platform" = fingerprint "Acme" "Director, Platform" := by
   decide
 
 theorem distinct_roles_kept : (dedup collisionRows).length = 2 := by decide

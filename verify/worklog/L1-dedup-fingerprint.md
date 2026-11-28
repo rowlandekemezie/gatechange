@@ -15,3 +15,9 @@ Each part is now NFKC-normalised and lowercased. It keeps letters, marks and dig
 ## What we learned
 
 The main risk was the rows already in D1, not the new rule. Feed rows rewrite their key on each refresh. The history tables keep old keys forever, so a renamed key would restart "open since" dates and repost counts. Keeping the ASCII key the same limits the change to a few rows, such as Grüns, Pokémon and Ōura in the board registry. For those rows, a small UPDATE moves the history to the new key when the role is next seen. No migration and no backfill.
+
+## Follow-ups from review
+
+A review found two ways the history move could go wrong. First, "Engineering Manager, C++" had the old key of a live "Engineering Manager, C", so the move took the C role's history. The move now runs only when no other live `jobs` row still has the old key. Second, two old keys could map to one new key, such as "Acme|Cloud" and "Acme Cloud". The second move was blocked, and its intel row aged into a fake ended stint. Now the old row folds into the new one in the same batch: earliest first-seen and stint start, latest last-seen, and the larger of the two sighting and repost counts. Then the old row is deleted. MAX, not SUM, because two copies of one role are usually seen in the same runs. A sum would count those runs twice.
+
+NFKC turned "Acme™" into "acmetm". `™`, `℠` and `®` are now stripped first, in TypeScript and in Lean, and Lean proves the sign never splits a role from its plain name. Rows that #154 already keyed as `acmetm|…` move back on the next sighting.
