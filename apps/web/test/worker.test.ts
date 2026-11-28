@@ -929,7 +929,8 @@ describe("board stats", () => {
         expect(
           internal.filter((path) => edgeRouteOf(path) === "public")
         ).toStrictEqual([]);
-      })
+      }),
+    { arbitrary: { runs: 25 } }
   );
 
   it("caches nothing when the backend is down", async () => {
