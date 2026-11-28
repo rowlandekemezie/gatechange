@@ -1,5 +1,4 @@
 import {
-  digestSourceLabels,
   INSTANT_SENDS_PER_MEMBER_PER_DAY,
   isPro,
   ProEntitlement,
@@ -93,13 +92,6 @@ export const savingOf = (
     percent: Math.round((1 - perDay(offer) / perDay(dearest)) * 100),
   };
 };
-
-export const instantCoverage = (
-  labels: readonly string[] = digestSourceLabels()
-) =>
-  labels.length === 0
-    ? "Instant alerts cover no job sources yet."
-    : `Like the weekly digest, instant alerts only list roles from ${labels.join(" and ")}.`;
 
 const freeFeatures = [
   "Every listing, with links to apply at the source",
@@ -356,12 +348,6 @@ export const pricingPage = defineView<
             ...proPrice(model, h),
             h.p([h.Class("price-card-copy")], ["Everything in Free, plus:"]),
             featureList(h, proFeatures),
-            h.p(
-              [h.Class("price-card-copy")],
-              [
-                "Instant alerts cover the job sources whose terms allow email alerts.",
-              ]
-            ),
             ...planOffers(model, session, h),
           ]),
           selfHostCard(h, "tier"),
@@ -452,7 +438,6 @@ const loadedPanel = (
   ...(isPro(membership.entitlement)
     ? [
         instantToggle(model, membership, h),
-        h.p([h.Class("tier-note")], [instantCoverage()]),
         h.button(
           [
             h.Type("button"),

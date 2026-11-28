@@ -10,7 +10,6 @@ import {
   periodStartOf,
   runDigests,
   SourceName,
-  SourceTerms,
   WEEK_MILLIS,
 } from "@rat-stack/core";
 import type {
@@ -20,7 +19,7 @@ import type {
   JobValue,
   SearchFiltersValue,
 } from "@rat-stack/core";
-import { Array, Effect, Layer, Option, pipe, Predicate, Schema } from "effect";
+import { Array, Effect, Layer, Option, pipe, Schema } from "effect";
 
 import { alertStoreLayer, SqlExecutor, statement } from "../src/index.js";
 import { sqlJsJobStore } from "./sqljs-executor.js";
@@ -242,7 +241,7 @@ describe("weekly saved-search digests", () => {
   );
 
   it.effect(
-    "only sources whose email alert terms are Allowed appear in a digest",
+    "company boards and job sites whose alert terms are Allowed appear in a digest",
     () =>
       withStores(
         Effect.gen(function* terms() {
@@ -268,18 +267,19 @@ describe("weekly saved-search digests", () => {
               Array.flatMap((digest) => digest.jobs),
               Array.map((listed) => listed.source)
             ).toSorted()
-          ).toEqual(
-            SourceName.literals
-              .filter((source) =>
-                Predicate.isTagged(SourceTerms[source].emailAlerts, "Allowed")
-              )
-              .toSorted()
-          );
+          ).toEqual([
+            "Ashby",
+            "Greenhouse",
+            "Jobicy",
+            "Lever",
+            "SmartRecruiters",
+            "Workable",
+          ]);
         })
       )
   );
 
-  it.effect("a company board role with Unstated terms never appears", () =>
+  it.effect("a company board role appears", () =>
     withStores(
       Effect.gen(function* board() {
         const outbox = makeOutbox();
@@ -288,8 +288,27 @@ describe("weekly saved-search digests", () => {
         yield* saveSearch(ada);
         yield* listJobs([
           job({ feed: "greenhouse:acme", id: "gh:1", source: "Greenhouse" }),
-          job({ feed: "lever:acme", id: "lever:1", source: "Lever" }),
-          job({ feed: "ashby:acme", id: "ashby:1", source: "Ashby" }),
+        ]);
+        yield* runAt(NOW, outbox.layer);
+
+        expect(outbox.sent[0]?.jobs.map((listed) => listed.id)).toEqual([
+          "gh:1",
+        ]);
+      })
+    )
+  );
+
+  it.effect("Remotive, Hacker News and Himalayas roles never appear", () =>
+    withStores(
+      Effect.gen(function* excluded() {
+        const outbox = makeOutbox();
+
+        yield* addMember(ada);
+        yield* saveSearch(ada);
+        yield* listJobs([
+          job({ feed: "remotive:all", id: "remotive:1", source: "Remotive" }),
+          job({ feed: "hackernews:all", id: "hn:1", source: "HackerNews" }),
+          job({ feed: "himalayas:all", id: "him:1", source: "Himalayas" }),
         ]);
 
         const receipt = yield* runAt(NOW, outbox.layer);
@@ -367,7 +386,7 @@ describe("weekly saved-search digests", () => {
           yield* addMember(ada);
           yield* saveSearch(ada);
           yield* listJobs([
-            job({ feed: "greenhouse:acme", id: "gh:1", source: "Greenhouse" }),
+            job({ feed: "remotive:all", id: "remotive:1", source: "Remotive" }),
           ]);
 
           const empty = yield* runAt(NOW, outbox.layer);

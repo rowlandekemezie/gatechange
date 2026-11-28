@@ -2,10 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   AccountId,
-  alertsAllowed,
   DAY_MILLIS,
   digestFor,
-  digestSourceLabels,
+  emailable,
   Permission,
   SavedSearchId,
   SourceTerms,
@@ -52,19 +51,8 @@ const role = (source: JobValue["source"]): JobValue => ({
 const citation = { quote: "Alerts are fine.", url: "https://example.com" };
 
 describe("digest freshness", () => {
-  it("leaves out a long-open company board role even where its terms allow alerts", () => {
+  it("leaves out a long-open company board role", () => {
     const firstSeenAt = 200 * DAY_MILLIS;
-
-    const terms = {
-      ...SourceTerms,
-      Greenhouse: {
-        ...SourceTerms.Greenhouse,
-        emailAlerts: Permission.Allowed({
-          quote: "Alerts are fine.",
-          url: "https://example.com",
-        }),
-      },
-    };
 
     const longOpen = {
       ...role("Greenhouse"),
@@ -74,46 +62,73 @@ describe("digest freshness", () => {
 
     const justPosted = { ...longOpen, id: "fresh", postedAt: firstSeenAt };
 
-    expect(digestFor(recipient, 0, [longOpen], terms).total).toBe(0);
-    expect(digestFor(recipient, 0, [justPosted], terms).total).toBe(1);
+    expect(digestFor(recipient, 0, [longOpen]).total).toBe(0);
+    expect(digestFor(recipient, 0, [justPosted]).total).toBe(1);
   });
 });
 
 describe("digest eligibility follows SourceTerms", () => {
-  it("excludes a company board whose alert terms are Unstated", () => {
-    expect(alertsAllowed("Greenhouse")).toBe(false);
-    expect(digestFor(recipient, 0, [role("Greenhouse")]).total).toBe(0);
+  it("includes company board roles", () => {
+    for (const source of [
+      "Ashby",
+      "Greenhouse",
+      "Lever",
+      "SmartRecruiters",
+      "Workable",
+    ] as const) {
+      expect(digestFor(recipient, 0, [role(source)]).total).toBe(1);
+    }
   });
 
-  it("includes a source whose alert terms are Allowed", () => {
+  it("includes a job site whose alert terms are Allowed", () => {
     expect(digestFor(recipient, 0, [role("Jobicy")]).total).toBe(1);
-    expect(digestSourceLabels()).toEqual(["Jobicy"]);
   });
 
-  it("includes a source once its terms flip to Allowed", () => {
+  it("excludes job sites whose alert terms are Unstated or Forbidden", () => {
+    for (const source of [
+      "Himalayas",
+      "RemoteOK",
+      "Remotive",
+      "HackerNews",
+    ] as const) {
+      expect(emailable(source)).toBe(false);
+      expect(digestFor(recipient, 0, [role(source)]).total).toBe(0);
+    }
+  });
+
+  it("includes a job site once its terms flip to Allowed", () => {
     const flipped = {
       ...SourceTerms,
-      Greenhouse: {
-        ...SourceTerms.Greenhouse,
+      RemoteOK: {
+        ...SourceTerms.RemoteOK,
         emailAlerts: Permission.Allowed(citation),
       },
     };
 
-    expect(digestFor(recipient, 0, [role("Greenhouse")], flipped).total).toBe(
-      1
-    );
-    expect(digestSourceLabels(flipped)).toEqual(["Greenhouse", "Jobicy"]);
+    expect(digestFor(recipient, 0, [role("RemoteOK")], flipped).total).toBe(1);
   });
 
-  it("drops a source once its terms flip to Forbidden", () => {
+  it("drops a company board once its terms flip to Forbidden", () => {
     const flipped = {
       ...SourceTerms,
-      Jobicy: {
-        ...SourceTerms.Jobicy,
+      Greenhouse: {
+        ...SourceTerms.Greenhouse,
         emailAlerts: Permission.Forbidden(citation),
       },
     };
 
-    expect(digestFor(recipient, 0, [role("Jobicy")], flipped).total).toBe(0);
+    expect(digestFor(recipient, 0, [role("Greenhouse")], flipped).total).toBe(
+      0
+    );
+  });
+
+  it("sends instant alerts for company board roles but not Remotive", () => {
+    expect(
+      digestFor(recipient, 0, [role("Greenhouse")], SourceTerms, "Instant")
+        .total
+    ).toBe(1);
+    expect(
+      digestFor(recipient, 0, [role("Remotive")], SourceTerms, "Instant").total
+    ).toBe(0);
   });
 });
