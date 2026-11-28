@@ -131,12 +131,11 @@ export type {
 } from "./entitlement.js";
 
 export {
-  alertsAllowed,
   Cadence,
   dailySendsFor,
   DigestFrequency,
   digestFor,
-  digestSourceLabels,
+  emailable,
   INSTANT_SENDS_PER_MEMBER_PER_DAY,
   INSTANT_SHARE_OF_DAILY_SENDS,
   INSTANT_WINDOW_MILLIS,

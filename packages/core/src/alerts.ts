@@ -6,7 +6,7 @@ import { AlertStore } from "./alert-store.js";
 import { DigestMailer } from "./digest-mailer.js";
 import { paidFeaturesAllowed } from "./entitlement.js";
 import { fingerprintOf } from "./job-store.js";
-import { EpochMillis, Region, RoleLevel, SourceName } from "./job.js";
+import { EpochMillis, Region, RoleLevel } from "./job.js";
 import type { JobValue, SourceNameValue } from "./job.js";
 import { arrivedLongOpen } from "./listing-status.js";
 import { DAY_MILLIS } from "./posting.js";
@@ -97,17 +97,17 @@ export const windowStartOf = (now: number) =>
 const periodOf = (cadence: CadenceValue, now: number) =>
   cadence === "Weekly" ? periodStartOf(now) : windowStartOf(now);
 
-export const alertsAllowed = (
+export const emailable = (
   source: SourceNameValue,
   terms: Readonly<Record<SourceNameValue, SourceTermsValue>> = SourceTerms
-) => Predicate.isTagged(terms[source].emailAlerts, "Allowed");
+) => {
+  const { emailAlerts, kind } = terms[source];
 
-export const digestSourceLabels = (
-  terms: Readonly<Record<SourceNameValue, SourceTermsValue>> = SourceTerms
-) =>
-  SourceName.literals
-    .filter((source) => alertsAllowed(source, terms))
-    .map((source) => terms[source].label);
+  return (
+    Predicate.isTagged(emailAlerts, "Allowed") ||
+    (kind === "CompanyBoard" && !Predicate.isTagged(emailAlerts, "Forbidden"))
+  );
+};
 
 export const matchesFilters = (
   filters: SearchFiltersValue,
@@ -150,7 +150,7 @@ export const digestFor = (
         (job) =>
           job.firstSeenAt >= recipient.since &&
           !arrivedLongOpen(job) &&
-          alertsAllowed(job.source, terms) &&
+          emailable(job.source, terms) &&
           (cadence === "Weekly" || paidFeaturesAllowed(job.source, terms)) &&
           recipient.searches.some((search) =>
             matchesFilters(search.filters, job)

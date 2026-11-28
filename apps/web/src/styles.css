@@ -453,6 +453,7 @@ a {
 .filters,
 .filter-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.5rem;
 }
 
@@ -1754,7 +1755,7 @@ a {
   border-bottom: 0.75rem solid transparent;
   border-radius: 4px;
   background: var(--seam) border-box;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .tile.cell-posted,
@@ -1909,6 +1910,12 @@ a {
     padding: 0.625rem;
   }
 
+  .departure-meta {
+    display: none;
+  }
+}
+
+@media (max-width: 55rem) {
   .board-head {
     display: none;
   }
@@ -1947,10 +1954,6 @@ a {
     display: none;
   }
 
-  .departure-meta {
-    display: none;
-  }
-
   .tile.cell-company,
   .tile.cell-where,
   .tile.cell-posted {
@@ -1968,8 +1971,18 @@ a {
 
 @media (pointer: coarse) {
   .phrase {
-    min-width: 2.75rem;
+    position: relative;
     min-height: 2.75rem;
+  }
+
+  .phrase::before {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 2.75rem);
+    height: 100%;
+    transform: translate(-50%, -50%);
+    content: "";
   }
 
   .back,
