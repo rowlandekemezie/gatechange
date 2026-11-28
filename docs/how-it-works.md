@@ -18,6 +18,6 @@ Gate Change reads public job APIs and feeds, and uses each one within its publis
 - The footer credits each aggregator with a link: Remote OK, Remotive, Himalayas, Jobicy and Hacker News.
 - The crawler identifies itself with the `USER_AGENT` in `packages/job-sources/src/http.ts`.
 - Each source has a minimum refresh interval. Company boards and most aggregators are fetched at most every two or three hours, Hacker News every six hours and Remotive every twelve.
-- `packages/core/src/source-terms.ts` records each source's published terms. The board applies them. For example, email alerts include only sources whose terms allow alerts, and the MCP server leaves out sources whose terms forbid agent access.
+- `packages/core/src/source-terms.ts` records each source's published terms. The board applies them. For example, email alerts include company boards and job sites whose terms allow alerts, and the MCP server leaves out sources whose terms forbid agent access.
 
 If you run a source and want a change, open an issue.
