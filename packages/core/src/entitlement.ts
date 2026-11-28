@@ -77,7 +77,7 @@ export const GRANTING_STATUSES: readonly SubscriptionStatusValue[] = [
 export const EventVersion = Schema.Struct({
   created: Schema.Int,
   eventId: Schema.NonEmptyString,
-  rank: Schema.Int,
+  rank: Schema.Finite,
 });
 
 export type EventVersionValue = typeof EventVersion.Type;

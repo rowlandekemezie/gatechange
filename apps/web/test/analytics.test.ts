@@ -180,6 +180,7 @@ describe("analytics events", () => {
       modelAt("/pricing"),
       Message.GotBillingMessage({
         message: BillingMessage.CompletedSetInstantAlerts({
+          generation: 0,
           membership: { entitlement: FREE, instantAlerts: true },
         }),
       })
