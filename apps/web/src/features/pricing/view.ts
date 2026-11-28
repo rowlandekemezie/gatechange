@@ -348,12 +348,6 @@ export const pricingPage = defineView<
             ...proPrice(model, h),
             h.p([h.Class("price-card-copy")], ["Everything in Free, plus:"]),
             featureList(h, proFeatures),
-            h.p(
-              [h.Class("price-card-copy")],
-              [
-                "Instant alerts cover the job sources whose terms allow email alerts.",
-              ]
-            ),
             ...planOffers(model, session, h),
           ]),
           selfHostCard(h, "tier"),
