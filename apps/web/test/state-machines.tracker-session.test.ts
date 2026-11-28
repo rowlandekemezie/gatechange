@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Schema } from "effect";
+import { Account } from "@rat-stack/core/contracts";
+import { Option, Schema } from "effect";
 
+import { Message as AccountMessage } from "../src/client/account/message.js";
 import { Message } from "../src/client/board/message.js";
 import { ImportOffer, TrackerState } from "../src/client/board/model.js";
 import {
+  account,
   lastWrittenShortlist,
   markOf,
   named,
@@ -163,5 +166,94 @@ describe("TrackerSession model replay", () => {
     expect(failed.model.tracker).toMatchObject({
       offer: ImportOffer.Asking({ count: 1 }),
     });
+  });
+
+  it("TrackedJobKept: a save still waiting its turn at sign-out is kept in the browser list", () => {
+    const ready = sentAll(started("/shortlist"), [signedIn]);
+
+    const saving = sentAll(ready, [
+      Message.CompletedSyncTracker({
+        jobs: [],
+        revision: ready.model.trackerRevision,
+        waiting: 0,
+      }),
+      Message.ClickedMark({ job: oldJob, kind: "Applied" }),
+      Message.ClickedMark({ job: newJob, kind: "Saved" }),
+    ]);
+
+    const out = walked(saving, signOut);
+
+    expect(named(out.all, "KeepUnsentMarks")).toMatchObject([
+      {
+        args: {
+          changes: [{ job: { jobId: newJob.id, stage: "Saved" } }],
+        },
+      },
+    ]);
+    expect(named(out.all, "ReadShortlist")).toHaveLength(0);
+  });
+
+  it("NoBrowserJobLost: a move that lands after sign-out leaves the browser list alone", () => {
+    const moving = sentAll(offered(), [Message.ClickedMoveShortlist()]);
+    const importRevision = moving.model.trackerRevision;
+
+    const landed = walked(moving, [
+      ...signOut,
+      Message.CompletedReadShortlist({ marks: browserList }),
+      Message.ClickedMark({ job: newJob, kind: "Saved" }),
+      Message.CompletedSyncTracker({
+        jobs: [trackedOf(oldJob, "Saved")],
+        revision: importRevision,
+        waiting: 0,
+      }),
+    ]);
+
+    expect(named(landed.all, "ForgetStoredShortlist")).toHaveLength(0);
+    expect(
+      lastWrittenShortlist(landed.all).map((mark) => mark.id)
+    ).toStrictEqual([newJob.id, oldJob.id]);
+  });
+
+  it("WritesStayWithOwner: a different account signing in drops the first account's waiting writes", () => {
+    const ready = sentAll(started("/shortlist"), [signedIn]);
+
+    const saving = sentAll(ready, [
+      Message.CompletedSyncTracker({
+        jobs: [],
+        revision: ready.model.trackerRevision,
+        waiting: 0,
+      }),
+      Message.ClickedMark({ job: oldJob, kind: "Applied" }),
+    ]);
+
+    const inFlight = saving.model.trackerRevision;
+
+    const queued = sentAll(saving, [
+      Message.ClickedMark({ job: newJob, kind: "Saved" }),
+    ]);
+
+    const grace = Schema.decodeSync(Account)({
+      email: "grace@example.com",
+      id: "user_grace",
+      name: "Grace",
+    });
+
+    const switched = sentAll(queued, [
+      account(
+        AccountMessage.CompletedFetchSession({ account: Option.some(grace) })
+      ),
+    ]);
+
+    expect(switched.model.tracker).toMatchObject({ loaded: false, writes: [] });
+    expect(named(switched.commands, "SyncTracker")).toHaveLength(1);
+
+    const late = walked(switched, [
+      Message.SucceededTrackerChange({
+        jobs: [trackedOf(oldJob, "Applied")],
+        revision: inFlight,
+      }),
+    ]);
+
+    expect(named(late.all, "SendTrackerChange")).toHaveLength(0);
   });
 });

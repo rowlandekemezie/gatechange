@@ -81,6 +81,7 @@ const labels = new Map<string, string | null>([
   ["ReaderSignsOut", "you sign out"],
   ["ReaderTracksJob", "you save a job"],
   ["SessionSaysSignedIn", "the sign-in check says signed in"],
+  ["SessionSaysOtherAccount", "the sign-in check names another account"],
   ["SessionSaysSignedOut", "the sign-in check says signed out"],
   ["SyncAnswers", "the tracker list arrives"],
 ]);

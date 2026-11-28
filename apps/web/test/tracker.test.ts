@@ -5,15 +5,19 @@ import {
   TrackerFull,
 } from "@rat-stack/core/contracts";
 import type { JobValue, TrackedJobValue } from "@rat-stack/core/contracts";
-import { Array, Effect, Option, pipe, Schema } from "effect";
+import { Array, Effect, Fiber, Option, pipe, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { fromString } from "foldkit/url";
 import { vi } from "vitest";
 
 import { Message as AccountMessage } from "../src/client/account/message.js";
 import {
+  ForgetStoredShortlist,
   ImportStoredShortlist,
+  KeepUnsentMarks,
   SendTrackerChange,
   SyncTracker,
+  TRACKER_WRITE_TIMEOUT,
 } from "../src/client/board/command.js";
 import { shortlistSize, stageOf } from "../src/client/board/marks.js";
 import { Message } from "../src/client/board/message.js";
@@ -26,6 +30,7 @@ import {
 } from "../src/client/board/model.js";
 import type { ModelValue } from "../src/client/board/model.js";
 import { JobQueries } from "../src/client/board/queries.js";
+import { marksWithUnsent } from "../src/client/board/tracker.js";
 import { init, update } from "../src/client/board/update.js";
 
 interface Step {
@@ -285,6 +290,9 @@ const browserWith = (stored: string | null) => {
       removeItem: (key: string) => {
         storage.delete(key);
       },
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
     },
   });
 
@@ -363,7 +371,7 @@ describe("first sign-in import", () => {
   );
 
   it.effect(
-    "confirming the move imports the browser shortlist once and clears it",
+    "confirming the move imports the browser shortlist once and leaves clearing it to the reply",
     () =>
       Effect.gen(function* confirmedImport() {
         const storage = browserWith(storedMarks);
@@ -374,7 +382,7 @@ describe("first sign-in import", () => {
         );
 
         expect(imports).toHaveLength(1);
-        expect(storage.has(SHORTLIST_KEY)).toBe(false);
+        expect(storage.get(SHORTLIST_KEY)).toBe(storedMarks);
         expect(reply).toStrictEqual(
           Message.CompletedSyncTracker({
             jobs: [trackedAs("Applied")],
@@ -486,7 +494,7 @@ describe("first sign-in import", () => {
 
         expect(committed.size).toBe(401);
         expect(attempts).toBe(5);
-        expect(storage.has(SHORTLIST_KEY)).toBe(false);
+        expect(storage.get(SHORTLIST_KEY)).toBe(original);
         expect(Schema.is(Message.CompletedSyncTracker)(retry)).toBe(true);
       })
   );
@@ -563,7 +571,18 @@ describe("first sign-in import", () => {
 
     expect(offerOf(landed)).toStrictEqual(Option.some(ImportOffer.None()));
     expect(stageOf(landed.model, job.id)).toStrictEqual(Option.some("Applied"));
+    expect(named(landed, "ForgetStoredShortlist")).toHaveLength(1);
   });
+
+  it.effect("forgetting the browser shortlist removes it from storage", () =>
+    Effect.gen(function* forgotten() {
+      const storage = browserWith(storedMarks);
+
+      yield* ForgetStoredShortlist().effect;
+
+      expect(storage.has(SHORTLIST_KEY)).toBe(false);
+    })
+  );
 
   it("a failed import asks again and keeps the browser list", () => {
     const moving = sentAll(withLocalList(), [Message.ClickedMoveShortlist()]);
@@ -636,5 +655,253 @@ describe("tracker cap", () => {
         })
       );
     })
+  );
+});
+
+const SentChange = Schema.Struct({
+  change: TrackerChange,
+  revision: Schema.Finite,
+});
+
+const sentChangeOf = (step: Step) =>
+  Schema.decodeUnknownSync(SentChange)(
+    Option.getOrThrow(Array.head(named(step, "SendTrackerChange"))).args
+  );
+
+const stuckServer = JobQueries.of({
+  ...serverWith([]),
+  importShortlist: () => Effect.never,
+  trackJob: () => Effect.never,
+});
+
+const brokenServer = JobQueries.of({
+  ...serverWith([]),
+  importShortlist: () => Effect.die(new Error("socket closed")),
+  trackJob: () => Effect.die(new Error("socket closed")),
+});
+
+const replyAfterTimeout = <A, E>(reply: Effect.Effect<A, E, JobQueries>) =>
+  Effect.gen(function* timedOut() {
+    const fiber = yield* reply.pipe(
+      Effect.provideService(JobQueries, stuckServer),
+      Effect.forkChild
+    );
+
+    yield* TestClock.adjust(TRACKER_WRITE_TIMEOUT);
+
+    return yield* Fiber.join(fiber);
+  });
+
+const twoQueuedMoves = () => {
+  const ready = sentAll(started(), [signedIn]);
+
+  const first = sentAll(ready, [
+    Message.CompletedSyncTracker({
+      jobs: [trackedAs("Saved")],
+      revision: revisionOf(ready),
+      waiting: 0,
+    }),
+    Message.ChangedStage({ jobId: job.id, stage: "Applied" }),
+  ]);
+
+  const second = sentAll(first, [
+    Message.ChangedStage({ jobId: job.id, stage: "Interviewing" }),
+  ]);
+
+  return { first, second };
+};
+
+describe("a tracker write that never settles", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.effect(
+    "a move that never answers gives up after the timeout and the next move is sent",
+    () =>
+      Effect.gen(function* hungMove() {
+        const { first, second } = twoQueuedMoves();
+
+        expect(named(second, "SendTrackerChange")).toHaveLength(0);
+
+        const reply = yield* replyAfterTimeout(
+          SendTrackerChange(sentChangeOf(first)).effect
+        );
+
+        expect(reply).toStrictEqual(
+          Message.FailedTrackerChange({
+            message:
+              "Could not reach your tracker. Check your connection, then try again.",
+            revision: revisionOf(first),
+          })
+        );
+
+        const next = sentAll(second, [reply]);
+
+        expect(sentChangeOf(next)).toMatchObject({
+          change: { job: { stage: "Interviewing" } },
+          revision: revisionOf(second),
+        });
+      })
+  );
+
+  it.effect(
+    "a move whose request dies still answers, so the next move is sent",
+    () =>
+      Effect.gen(function* deadMove() {
+        const { first, second } = twoQueuedMoves();
+
+        const reply = yield* SendTrackerChange(sentChangeOf(first)).effect.pipe(
+          Effect.provideService(JobQueries, brokenServer)
+        );
+
+        expect(Schema.is(Message.FailedTrackerChange)(reply)).toBe(true);
+
+        const next = sentAll(second, [reply]);
+
+        expect(sentChangeOf(next)).toMatchObject({
+          revision: revisionOf(second),
+        });
+      })
+  );
+
+  it.effect(
+    "a move to your account that never answers clears Moving and asks again",
+    () =>
+      Effect.gen(function* hungImport() {
+        const storage = browserWith(storedMarks);
+
+        const moving = sentAll(withLocalList(), [
+          Message.ClickedMoveShortlist(),
+        ]);
+
+        const reply = yield* replyAfterTimeout(
+          ImportStoredShortlist({ revision: revisionOf(moving) }).effect
+        );
+
+        expect(Schema.is(Message.FailedSyncTracker)(reply)).toBe(true);
+
+        const failed = sentAll(moving, [reply]);
+
+        expect(offerOf(failed)).toStrictEqual(
+          Option.some(ImportOffer.Asking({ count: 3 }))
+        );
+        expect(storage.get(SHORTLIST_KEY)).toBe(storedMarks);
+      })
+  );
+
+  it.effect(
+    "a move to your account whose request dies clears Moving and asks again",
+    () =>
+      Effect.gen(function* deadImport() {
+        browserWith(storedMarks);
+
+        const moving = sentAll(withLocalList(), [
+          Message.ClickedMoveShortlist(),
+        ]);
+
+        const reply = yield* ImportStoredShortlist({
+          revision: revisionOf(moving),
+        }).effect.pipe(Effect.provideService(JobQueries, brokenServer));
+
+        const failed = sentAll(moving, [reply]);
+
+        expect(offerOf(failed)).toStrictEqual(
+          Option.some(ImportOffer.Asking({ count: 3 }))
+        );
+      })
+  );
+});
+
+describe("a failed move to your account", () => {
+  it("reloads the tracker once nothing else is waiting", () => {
+    const moving = sentAll(withLocalList(), [Message.ClickedMoveShortlist()]);
+
+    const failed = sentAll(moving, [
+      Message.FailedSyncTracker({
+        message: "Could not reach your tracker.",
+        revision: revisionOf(moving),
+      }),
+    ]);
+
+    expect(named(failed, "SyncTracker")).toHaveLength(1);
+  });
+
+  it("sends the waiting change first and does not reload yet", () => {
+    const moving = sentAll(withLocalList(), [Message.ClickedMoveShortlist()]);
+    const importRevision = revisionOf(moving);
+
+    const saved = sentAll(moving, [
+      Message.ClickedMark({ job, kind: "Saved" }),
+    ]);
+
+    const failed = sentAll(saved, [
+      Message.FailedSyncTracker({
+        message: "Could not reach your tracker.",
+        revision: importRevision,
+      }),
+    ]);
+
+    expect(named(failed, "SyncTracker")).toHaveLength(0);
+    expect(named(failed, "SendTrackerChange")).toHaveLength(1);
+  });
+});
+
+describe("writes left unsent at sign-out", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const { snapshot } = trackedAs("Saved");
+  const other = { ...snapshot, title: "Director of Engineering" };
+
+  it("a waiting save or Applied mark joins the browser list, a removal leaves it, and later stages and notes have no browser form", () => {
+    const kept = marksWithUnsent(
+      [{ ...snapshot, id: "g:stays", kind: "Saved" }],
+      [
+        TrackerChange.Track({
+          job: { jobId: "g:new", snapshot: other, stage: "Saved" },
+        }),
+        TrackerChange.Track({
+          job: { jobId: job.id, snapshot, stage: "Applied" },
+        }),
+        TrackerChange.Track({
+          job: { jobId: "g:later", snapshot, stage: "Interviewing" },
+        }),
+        TrackerChange.Note({ jobId: job.id, notes: "call back" }),
+        TrackerChange.Untrack({ jobId: "g:new" }),
+      ]
+    );
+
+    expect(kept).toStrictEqual([
+      { ...snapshot, id: job.id, kind: "Applied" },
+      { ...snapshot, id: "g:stays", kind: "Saved" },
+    ]);
+  });
+
+  it.effect(
+    "keeping unsent marks writes them over the stored browser list",
+    () =>
+      Effect.gen(function* keptMarks() {
+        const storage = browserWith(storedMarks);
+
+        const reply = yield* KeepUnsentMarks({
+          changes: [
+            TrackerChange.Track({
+              job: { jobId: "g:new", snapshot: other, stage: "Saved" },
+            }),
+          ],
+        }).effect;
+
+        const marks = [
+          { ...other, id: "g:new", kind: "Saved" as const },
+          { ...snapshot, id: job.id, kind: "Applied" as const },
+        ];
+
+        expect(reply).toStrictEqual(Message.CompletedReadShortlist({ marks }));
+        expect(JSON.parse(storage.get(SHORTLIST_KEY) ?? "[]")).toStrictEqual(
+          marks
+        );
+      })
   );
 });

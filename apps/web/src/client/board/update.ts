@@ -40,8 +40,10 @@ import {
   FetchListing,
   FetchMoreJobs,
   FetchStats,
-  ImportStoredShortlist,
   ForgetSignInToken,
+  ForgetStoredShortlist,
+  ImportStoredShortlist,
+  KeepUnsentMarks,
   LoadUrl,
   PushUrl,
   ReadShortlist,
@@ -756,6 +758,16 @@ const followedBilling = (step: UpdateReturn): UpdateReturn =>
     }),
   });
 
+const unsentChanges = (
+  tracker: RemoteTrackerValue
+): readonly TrackerChangeValue[] =>
+  Array.flatMap(tracker.writes.slice(1), ({ write }) =>
+    TrackerWrite.match(write, {
+      Change: ({ change }) => [change],
+      Import: () => [],
+    })
+  );
+
 const followedSession = (taken: UpdateReturn): UpdateReturn => {
   const step = followedBilling(taken);
   const { account, tracker } = step.model;
@@ -773,8 +785,19 @@ const followedSession = (taken: UpdateReturn): UpdateReturn => {
   }
 
   if (Schema.is(SessionState.SignedOut)(account.session) && !isLocal) {
+    const unsent = pipe(
+      remoteOf(step.model),
+      Option.map(unsentChanges),
+      Option.getOrElse(() => [])
+    );
+
     return {
-      commands: [...(step.commands ?? []), ReadShortlist()],
+      commands: [
+        ...(step.commands ?? []),
+        Array.isReadonlyArrayEmpty(unsent)
+          ? ReadShortlist()
+          : KeepUnsentMarks({ changes: unsent }),
+      ],
       model: modifyFields(step.model, {
         marks: () => [],
         tracker: () => TrackerState.Local(),
@@ -1061,7 +1084,7 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
                 ),
               },
         onSome: ({ commands, tracker }) => ({
-          commands,
+          commands: [ForgetStoredShortlist(), ...commands],
           model: withServerList(model, {
             ...withServerJobs(tracker, jobs),
             offer: offerAfterSync(tracker.offer, waiting),
@@ -1119,14 +1142,17 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
             ? withTrackerProblem(model, failure)
             : model,
         }),
-        onSome: ({ commands, tracker }) => ({
-          commands,
-          model: withTracker(model, {
+        onSome: ({ commands, tracker }) => {
+          const flagged = withTracker(model, {
             ...tracker,
             offer: offerAfterFailure(tracker.offer),
             problem: Option.some(failure),
-          }),
-        }),
+          });
+
+          return Array.isReadonlyArrayEmpty(tracker.writes)
+            ? synced(flagged)
+            : { commands, model: flagged };
+        },
       }),
     FailedTrackerChange: ({ message: failure, revision }) =>
       Option.match(finishedWrite(model, revision), {
@@ -1157,11 +1183,17 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
         Predicate.isTagged(accountMessage, "ClickedSignOut") ||
         Predicate.isTagged(accountMessage, "CompletedSignOut");
 
+      const switched =
+        Schema.is(SessionState.SignedIn)(previous) &&
+        Schema.is(SessionState.SignedIn)(current) &&
+        !sameOwner;
+
       const scoped = invalidate
         ? {
             ...taken,
             model: modifyFields(taken.model, {
               agentTokens: AgentTokens.invalidated,
+              tracker: (tracker) => (switched ? TrackerState.Local() : tracker),
             }),
           }
         : taken;

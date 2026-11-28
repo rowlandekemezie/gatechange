@@ -45,6 +45,7 @@ const labels = new Map<string, string | null>([
   ["ReplyReachesPage", "a reply reaches the page"],
   ["ServerFailsOne", "a save fails on the server"],
   ["ServerSavesOne", "the server saves a request"],
+  ["TimeoutFires", "the page stops waiting for a save"],
 ]);
 
 export const step = (action: string) =>
