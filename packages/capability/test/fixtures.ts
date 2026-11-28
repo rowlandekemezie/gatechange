@@ -1,6 +1,7 @@
 import { Context, Effect, Layer, Schema } from "effect";
 
-import { defineContract, implement } from "../src/index.js";
+import { defineContract } from "../src/contract.js";
+import { implement } from "../src/implement.js";
 import { NotFound } from "./not-found.js";
 
 export { NotFound } from "./not-found.js";

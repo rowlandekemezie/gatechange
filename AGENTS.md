@@ -26,7 +26,7 @@ The base Effect plugin owns diagnostic severity. Child configs may add exact `al
 
 | Package | Path | Role |
 | --- | --- | --- |
-| `@rat-stack/capability` | `packages/capability` | `defineContract`, `implement`, and the RPC, HTTP, MCP and CLI projections |
+| `@rat-stack/capability` | `packages/capability` | `defineContract`, `implement`, and the RPC and MCP projections |
 | `@rat-stack/core` | `packages/core` | Job schemas, the `listJobs`, `boardStats` and `getJob` contracts and capabilities, role and placement classifiers, feed scheduling, the `JobStore` port (including `find` for one job by id) and the `PostingFeeds` port, and `runIngest` |
 | `@rat-stack/job-sources` | `packages/job-sources` | `PostingFeeds` adapter: Greenhouse, Lever, Ashby and Workable company boards, Remote OK, Remotive, Himalayas, Jobicy and the Hacker News hiring thread. `src/boards.ts` is the verified company registry |
 | `@rat-stack/job-store` | `packages/job-store` | `JobStore` adapter over a `SqlExecutor` port; `@rat-stack/job-store/d1` binds it to Cloudflare D1 and declares the `JobsDatabase` resource with `migrations/` |

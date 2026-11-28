@@ -2,7 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { Context, Effect, Layer } from "effect";
 import { McpServer } from "effect/ai";
 
-import { Approval, toToolkit } from "../src/index.js";
+import { Approval } from "../src/approval.js";
+import { toToolkit } from "../src/to-toolkit.js";
 import {
   Greeter,
   approved,
