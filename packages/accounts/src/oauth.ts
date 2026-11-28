@@ -210,6 +210,10 @@ const endConnectionsOf = (sessionId: string, now: Date): Statement[] => [
     values: [now.toISOString(), sessionId],
   },
   {
+    sql: 'UPDATE "oauthAccessToken" SET "revoked" = ?1 WHERE "sessionId" = ?2 AND "revoked" IS NULL',
+    values: [now.toISOString(), sessionId],
+  },
+  {
     sql: 'UPDATE "oauthRefreshToken" SET "revoked" = ?1 WHERE "sessionId" = ?2 AND "revoked" IS NULL',
     values: [now.toISOString(), sessionId],
   },
