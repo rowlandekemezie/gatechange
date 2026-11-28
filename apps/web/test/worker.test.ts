@@ -1,4 +1,5 @@
 // @effect-diagnostics asyncFunction:off -- The module Worker fetch handler, its bindings, and the Cache API are Promise-based.
+import { it as effectIt } from "@effect/vitest";
 import { toRpcGroup } from "@rat-stack/capability/rpc-group";
 import { jobBoardContracts } from "@rat-stack/core/contracts";
 import type { JobQueryValue, ListedJobValue } from "@rat-stack/core/contracts";
@@ -20,6 +21,7 @@ import indexHtml from "../index.html?raw";
 import { Flags } from "../src/client/board/model.js";
 import { init as startBoard } from "../src/client/board/update.js";
 import { jobRouter } from "../src/client/route.js";
+import { edgeRouteOf } from "../src/edge-routes.js";
 import { addServerCommandOf } from "../src/features/agent-tokens/view.js";
 import worker from "../src/worker.js";
 
@@ -890,6 +892,45 @@ describe("board stats", () => {
     expect(page.status).toBe(404);
     expect(page.headers.get("x-robots-tag")).toContain("noindex");
   });
+
+  effectIt.effect.prop(
+    "stores every internal entry under a path no page request reaches",
+    {
+      visits: Schema.NonEmptyArray(
+        Schema.Literals([
+          "/",
+          "/?role=director",
+          "/?role=vice-president",
+          "/pricing",
+          "/about",
+          "/board-stats",
+          "/companies/acme-robotics",
+        ])
+      ).check(Schema.isMaxLength(3)),
+    },
+    ({ visits }) =>
+      Effect.promise(async () => {
+        stored.clear();
+        const site = edge(indexHtml);
+
+        await Promise.all(
+          ["/?role=director", ...visits].map(
+            async (path) => await site.get(`${ORIGIN}${path}`)
+          )
+        );
+
+        const internal = [...stored].flatMap(([key, response]) =>
+          (response.headers.get("content-type") ?? "").includes("html")
+            ? []
+            : [new URL(key).pathname]
+        );
+
+        expect(internal.length).toBeGreaterThan(0);
+        expect(
+          internal.filter((path) => edgeRouteOf(path) === "public")
+        ).toStrictEqual([]);
+      })
+  );
 
   it("caches nothing when the backend is down", async () => {
     await edge(indexHtml, { backendStatus: 503 }).get(

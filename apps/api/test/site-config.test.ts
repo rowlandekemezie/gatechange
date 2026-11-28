@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { offSiteHref, publicOriginOf, siteHostsOf } from "@rat-stack/core";
-import { ConfigProvider, Effect, Option } from "effect";
+import {
+  offSiteHref,
+  publicOriginOf,
+  SITE_WORKERS_SUBDOMAIN,
+  siteHostsOf,
+  WorkersSubdomain,
+} from "@rat-stack/core";
+import { ConfigProvider, Effect, Option, Result, Schema } from "effect";
 
 import { workersSubdomain } from "../src/site-config.js";
 
@@ -67,6 +73,41 @@ describe("preview account configuration", () => {
           siteHostsOf("prod", { localHosts: [], workersSubdomain: subdomain })
             .allowedHosts
         ).toStrictEqual(["gatechange.dev"]);
+      })
+  );
+
+  it.effect.prop(
+    "trusts a host only when the apply-link sanitizer also treats it as the site's own",
+    {
+      stage: Schema.Union([
+        Schema.Literals(["prod", "verify-x", "pr-12", "staging"]),
+        WorkersSubdomain,
+      ]),
+      subdomain: Schema.Union([
+        Schema.Literals([SITE_WORKERS_SUBDOMAIN, ""]),
+        WorkersSubdomain,
+      ]),
+    },
+    ({ stage, subdomain }) =>
+      Effect.gen(function* boundHosts() {
+        const parsed = yield* configured({ WORKERS_SUBDOMAIN: subdomain }).pipe(
+          Effect.result
+        );
+
+        expect(Result.isSuccess(parsed)).toBe(
+          subdomain === SITE_WORKERS_SUBDOMAIN || subdomain === ""
+        );
+
+        if (Result.isSuccess(parsed)) {
+          for (const host of siteHostsOf(stage, {
+            localHosts: [],
+            workersSubdomain: parsed.success,
+          }).allowedHosts) {
+            expect(offSiteHref(`https://${host}/jobs/1`), host).toStrictEqual(
+              Option.none()
+            );
+          }
+        }
       })
   );
 });
