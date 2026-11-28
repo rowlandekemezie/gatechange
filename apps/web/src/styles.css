@@ -475,24 +475,24 @@ a {
 }
 
 .phrase {
-  display: inline;
+  display: inline-block;
   margin: 0;
-  padding: 0.1em 0.45em;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  padding: 0.125em;
+  border: 0;
+  border-radius: 0.375em;
   background: transparent;
   color: var(--ink-soft);
-  text-decoration: underline dotted var(--field);
-  text-underline-offset: 0.3em;
+  text-decoration: underline 1px var(--field);
+  text-underline-offset: 0.25em;
   font: inherit;
+  font-weight: 400;
+  line-height: 1.35;
   letter-spacing: inherit;
   cursor: pointer;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
 }
 
 .phrase:hover {
-  border-color: var(--ink-soft);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
 }
 
@@ -505,11 +505,19 @@ a {
   background: var(--rule);
 }
 
-.phrase-on {
-  border-color: var(--ink);
-  color: var(--ink);
-  font-weight: 700;
+.phrase-on,
+.phrase-on:hover,
+.phrase-on:active {
+  padding-inline: 0.5em;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
   text-decoration: none;
+}
+
+.phrase-select option {
+  background: var(--paper-raised);
+  color: var(--ink);
 }
 
 .sentence-refine {
@@ -1666,8 +1674,8 @@ a {
 .departure-tiles {
   display: grid;
   grid-template-columns:
-    6rem minmax(0, 3.5fr) minmax(0, 1.6fr) minmax(0, 1.5fr)
-    6.25rem;
+    5rem minmax(0, 3.7fr) minmax(0, 1.9fr) minmax(0, 1.4fr)
+    5.5rem;
   grid-template-areas: "posted role company where status";
   gap: 0.5rem;
 }
@@ -1746,32 +1754,25 @@ a {
   border-bottom: 0.75rem solid transparent;
   border-radius: 4px;
   background: var(--seam) border-box;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.tile.cell-posted,
+.tile.cell-status {
+  font-size: 0.875rem;
+  line-height: 1.4344rem;
 }
 
 .tile.cell-role {
   display: flex;
-  gap: 0.625rem;
-  align-items: baseline;
-  white-space: normal;
-}
-
-.role-title {
-  display: -webkit-box;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: flex-start;
 }
 
 .role-pay {
-  flex: none;
   color: var(--new-ink);
   font-size: 0.8125rem;
-  white-space: nowrap;
 }
 
 .departure-tiles:active {
@@ -1913,11 +1914,12 @@ a {
   }
 
   .departure-tiles {
-    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      "role role status"
-      "company where posted";
-    gap: 0.5rem 0.75rem;
+      "role status"
+      "company posted"
+      "where where";
+    gap: 0.25rem 0.75rem;
     padding: 0.875rem;
     border-radius: 8px;
     background: var(--seam);
@@ -1931,25 +1933,18 @@ a {
     background: none;
   }
 
-  .tile {
-    white-space: normal;
+  .tile.cell-posted,
+  .tile.cell-status {
+    font-size: inherit;
+    line-height: inherit;
   }
 
   .tile.cell-role {
     display: block;
   }
 
-  .role-title {
-    display: inline;
-  }
-
   .role-pay {
     display: none;
-  }
-
-  .tile.cell-company,
-  .tile.cell-where {
-    white-space: nowrap;
   }
 
   .departure-meta {
@@ -1963,10 +1958,6 @@ a {
     font-size: 0.8125rem;
     font-weight: 500;
     text-transform: none;
-  }
-
-  .tile.cell-where::before {
-    content: "· ";
   }
 
   .tile.cell-posted,

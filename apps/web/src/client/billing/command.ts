@@ -25,38 +25,62 @@ const problemOf = (failure: Failure) =>
     Unauthorized: () => "Sign in first, then choose a plan.",
   });
 
+export const restoredFromCache = (page: EventTarget) =>
+  Effect.callback<undefined>((resume, signal) => {
+    page.addEventListener(
+      "pageshow",
+      (event) => {
+        if ("persisted" in event && event.persisted === true) {
+          resume(Effect.undefined);
+        }
+      },
+      { signal }
+    );
+  });
+
 const redirectTo = <E extends Failure>(
+  generation: number,
   link: Effect.Effect<{ readonly url: string }, E, JobQueries>
 ) =>
   link.pipe(
     Effect.flatMap(({ url }) => load(url)),
+    Effect.andThen(restoredFromCache(window)),
     Effect.match({
       onFailure: (failure) =>
-        Message.FailedBillingAction({ message: problemOf(failure) }),
-      onSuccess: () => Message.CompletedRedirect(),
+        Message.FailedBillingAction({
+          generation,
+          message: problemOf(failure),
+        }),
+      onSuccess: () => Message.ReturnedFromRedirect(),
     })
   );
 
-const fetched = (delay: Duration.Duration) =>
+const fetched = (delay: Duration.Duration, generation: number) =>
   Effect.sleep(delay).pipe(
     Effect.andThen(JobQueries.use((queries) => queries.membership)),
     Effect.match({
       onFailure: () =>
-        Message.CompletedFetchMembership({ membership: Option.none() }),
+        Message.CompletedFetchMembership({
+          generation,
+          membership: Option.none(),
+        }),
       onSuccess: (membership) =>
         Message.CompletedFetchMembership({
+          generation,
           membership: Option.some(membership),
         }),
     })
   );
 
 export const FetchMembership = Command.define("FetchMembership", {
-  execute: fetched(Duration.zero),
+  args: { generation: Schema.Finite },
+  execute: ({ generation }) => fetched(Duration.zero, generation),
   messages: [Message.CompletedFetchMembership],
 });
 
 export const PollMembership = Command.define("PollMembership", {
-  execute: fetched(Duration.seconds(2)),
+  args: { generation: Schema.Finite },
+  execute: ({ generation }) => fetched(Duration.seconds(2), generation),
   messages: [Message.CompletedFetchMembership],
 });
 
@@ -71,26 +95,37 @@ export const FetchPlans = Command.define("FetchPlans", {
 });
 
 export const StartCheckout = Command.define("StartCheckout", {
-  args: { plan: Plan },
-  execute: ({ plan }) =>
-    redirectTo(JobQueries.use((queries) => queries.startCheckout(plan))),
-  messages: [Message.FailedBillingAction, Message.CompletedRedirect],
+  args: { generation: Schema.Finite, plan: Plan },
+  execute: ({ generation, plan }) =>
+    redirectTo(
+      generation,
+      JobQueries.use((queries) => queries.startCheckout(plan))
+    ),
+  messages: [Message.FailedBillingAction, Message.ReturnedFromRedirect],
 });
 
 export const OpenBillingPortal = Command.define("OpenBillingPortal", {
-  execute: redirectTo(JobQueries.use((queries) => queries.openBillingPortal)),
-  messages: [Message.FailedBillingAction, Message.CompletedRedirect],
+  args: { generation: Schema.Finite },
+  execute: ({ generation }) =>
+    redirectTo(
+      generation,
+      JobQueries.use((queries) => queries.openBillingPortal)
+    ),
+  messages: [Message.FailedBillingAction, Message.ReturnedFromRedirect],
 });
 
 export const SetInstantAlerts = Command.define("SetInstantAlerts", {
-  args: { enabled: Schema.Boolean },
-  execute: ({ enabled }) =>
+  args: { enabled: Schema.Boolean, generation: Schema.Finite },
+  execute: ({ enabled, generation }) =>
     JobQueries.use((queries) => queries.setInstantAlerts(enabled)).pipe(
       Effect.match({
         onFailure: (failure) =>
-          Message.FailedBillingAction({ message: problemOf(failure) }),
+          Message.FailedBillingAction({
+            generation,
+            message: problemOf(failure),
+          }),
         onSuccess: (membership) =>
-          Message.CompletedSetInstantAlerts({ membership }),
+          Message.CompletedSetInstantAlerts({ generation, membership }),
       })
     ),
   messages: [Message.FailedBillingAction, Message.CompletedSetInstantAlerts],

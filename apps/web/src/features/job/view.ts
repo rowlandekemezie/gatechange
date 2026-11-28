@@ -15,6 +15,7 @@ import {
   roleHubTitle,
   seniorityLabel,
   sourceLabel,
+  statedPayLabel,
   teamSizeLabel,
 } from "../../client/board/copy.js";
 import { entryOf, markButtons } from "../../client/board/marks.js";
@@ -175,7 +176,7 @@ const foundView = (
           h.dd([], [regionLabel(job.region)]),
           ...(job.salary === null
             ? []
-            : [h.dt([], ["Pay"]), h.dd([], [job.salary])]),
+            : [h.dt([], ["Pay"]), h.dd([], [statedPayLabel(job.salary)])]),
           h.dt([], ["Posted"]),
           h.dd(
             [],

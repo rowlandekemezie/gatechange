@@ -422,7 +422,7 @@ const entered = (
   const routed = modifyFields(model, {
     agentTokens: (tokens) =>
       Schema.is(Route.Account)(model.route) && !Schema.is(Route.Account)(route)
-        ? AgentTokens.invalidated(tokens)
+        ? AgentTokens.left(tokens)
         : tokens,
     route: () => route,
   });
@@ -1188,11 +1188,18 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
         Schema.is(SessionState.SignedIn)(current) &&
         !sameOwner;
 
+      const ownerLeft =
+        Schema.is(SessionState.SignedIn)(previous) &&
+        !sameOwner &&
+        !Schema.is(SessionState.SignedOut)(current);
+
       const scoped = invalidate
         ? {
             ...taken,
             model: modifyFields(taken.model, {
               agentTokens: AgentTokens.invalidated,
+              billing: (billing) =>
+                ownerLeft ? Billing.signedOut(billing) : billing,
               tracker: (tracker) => (switched ? TrackerState.Local() : tracker),
             }),
           }
@@ -1209,7 +1216,7 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
       return followedEntitlement(model, followedSession(refreshed));
     },
     GotAgentTokensMessage: ({ message: agentTokensMessage }) =>
-      isSignedIn(model) && Schema.is(Route.Account)(model.route)
+      isSignedIn(model)
         ? foldAgentTokens(model, agentTokensMessage)
         : { model },
     GotBillingMessage: ({ message: billingMessage }) =>

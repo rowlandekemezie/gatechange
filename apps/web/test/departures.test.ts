@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The test reads the shipped stylesheet to prove board cells never truncate.
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "@effect/vitest";
 import type {
   ListedJobValue,
@@ -136,6 +139,16 @@ describe("departures board", () => {
     ["a currency-coded range", { salary: "USD 325k to 350k" }, "$325K+"],
     ["a Canadian range", { salary: "CA$166.4K - CA$208K" }, "CA$166K+"],
     ["unstated figures", { salary: "Competitive" }, "Competitive"],
+    [
+      "an annual range without its period",
+      { salary: "200k–250k USD / yearly" },
+      "200k–250k USD",
+    ],
+    [
+      "an hourly rate with its period",
+      { salary: "70–95 USD / hour" },
+      "70–95 USD / hour",
+    ],
   ] as const)("tags the role with %s", ([, pay, tag]) =>
     Effect.map(renderBoard([{ ...listed("new"), ...pay }]), (html) => {
       expect(
@@ -143,6 +156,29 @@ describe("departures board", () => {
       ).toBe(tag);
     })
   );
+
+  it("never cuts the role, company or place short", () => {
+    const css = readFileSync(
+      new URL("../src/styles.css", import.meta.url),
+      "utf-8"
+    );
+
+    const cellRules = [
+      ...css.matchAll(/(?<selector>[^{}]+)\{(?<body>[^{}]*)\}/gu),
+    ].flatMap(({ groups }) =>
+      /\.(?:tile|role-title|role-pay|cell-[a-z]+)\b/u.test(
+        groups?.selector ?? ""
+      )
+        ? [groups?.body ?? ""]
+        : []
+    );
+
+    expect(cellRules.length).toBeGreaterThan(0);
+
+    for (const body of cellRules) {
+      expect(body).not.toMatch(/ellipsis|line-clamp|nowrap/u);
+    }
+  });
 
   it.effect("explains New and Boarding under the board", () =>
     Effect.map(renderBoard([listed("new")]), (html) => {

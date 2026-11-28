@@ -18,8 +18,13 @@ const badges = new Map<string, string>([
   ["Pro", "Pro badge"],
 ]);
 
+const busyText = new Map<string, string>([
+  ["Redirecting", ", opening Stripe"],
+  ["Saving", ", saving instant alerts"],
+]);
+
 export const state = (v: Vars) => {
-  const busy = v.action === "Redirecting" ? ", opening Stripe" : "";
+  const busy = busyText.get(v.action) ?? "";
 
   return `${who.get(v.session) ?? v.session}, ${badges.get(v.membership) ?? "Pricing link"}${busy}`;
 };
@@ -31,11 +36,16 @@ export const colors = { in: "blue", out: "purple", start: "tan" };
 
 const labels = new Map<string, string | null>([
   ["CheckoutFails", "checkout fails to start"],
+  ["CheckoutOpens", "Stripe checkout opens"],
   ["Done", null],
-  ["MembershipArrives", "your plan arrives"],
+  ["OwnerChanges", "another account signs in"],
   ["ReaderChoosesPlan", "you click a plan"],
+  ["ReaderComesBack", "you press Back from Stripe"],
   ["ReaderOpensAccount", "you open your account page"],
   ["ReaderSignsOut", "you sign out"],
+  ["ReaderTogglesAlerts", "you toggle instant alerts"],
+  ["ReplyArrives", "your plan arrives"],
+  ["SaveFails", "the instant alerts save fails"],
   ["SessionSaysSignedIn", "the sign-in check says signed in"],
 ]);
 

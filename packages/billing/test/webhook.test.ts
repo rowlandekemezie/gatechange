@@ -33,7 +33,13 @@ const payloads = Schema.decodeUnknownSync(Fixtures)(
   readFileSync(new URL("fixtures/pro-lifecycle.json", import.meta.url), "utf-8")
 ).map((event) => JSON.stringify(event));
 
-const [checkout = "", created = "", cancelled = ""] = payloads;
+const [
+  checkout = "",
+  created = "",
+  cancelled = "",
+  resumed = "",
+  deleted = "",
+] = payloads;
 
 const secret = Redacted.make("whsec_test_fixture_secret");
 
@@ -75,6 +81,37 @@ const signed = (payload: string, at = NOW, key = secret) =>
 
 const changeOf = (payload: string, terms: EventTerms = sandbox) =>
   billingChangeOf(terms, payload);
+
+const rankOf = (payload: string) =>
+  Effect.map(changeOf(payload), (change) =>
+    Predicate.isTagged(change, "ApplySubscription")
+      ? change.subscription.version.rank
+      : null
+  );
+
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+
+type OddPreviousAttributes =
+  | null
+  | string
+  | readonly number[]
+  | Readonly<Record<string, string>>;
+
+const withPreviousAttributes = (
+  payload: string,
+  previous: OddPreviousAttributes
+) => {
+  const event = Schema.decodeUnknownSync(Schema.fromJsonString(JsonObject))(
+    payload
+  );
+
+  const data = Schema.decodeUnknownSync(JsonObject)(event.data);
+
+  return JSON.stringify({
+    ...event,
+    data: { ...data, previous_attributes: previous },
+  });
+};
 
 const ada = Schema.decodeSync(Account)({
   email: "ada@example.com",
@@ -470,6 +507,40 @@ describe("Stripe events to billing changes", () => {
         BillingChange.Ignore({ type: "invoice.paid" })
       );
     })
+  );
+
+  it.effect(
+    "ranks a resume above a plain update and below a deletion, as rows stored before resumes had ranks",
+    () =>
+      Effect.gen(function* ranks() {
+        const [update, resume, deletion] = [
+          yield* rankOf(cancelled),
+          yield* rankOf(resumed),
+          yield* rankOf(deleted),
+        ];
+
+        expect([update, deletion]).toEqual([1, 2]);
+        expect(resume).toBeGreaterThan(1);
+        expect(resume).toBeLessThan(2);
+      })
+  );
+
+  it.effect.each([
+    ["null", null],
+    ["a string", "cancel_at"],
+    ["a list", [1]],
+    [
+      "fields of the wrong type",
+      { cancel_at: "soon", cancel_at_period_end: "yes" },
+    ],
+  ] as const)(
+    "applies an update whose previous_attributes is %s as a plain update",
+    ([, previous]) =>
+      Effect.gen(function* odd() {
+        expect(yield* rankOf(withPreviousAttributes(resumed, previous))).toBe(
+          1
+        );
+      })
   );
 
   it.effect("rejects a handled event whose object is not a subscription", () =>

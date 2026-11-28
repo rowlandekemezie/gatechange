@@ -147,7 +147,6 @@ describe("analytics events", () => {
 
     expect(signIn.calls).toStrictEqual([
       AnalyticsCall.Identify({ userId: ada.id }),
-      AnalyticsCall.Track({ event: AnalyticsEvent.SigninCompleted() }),
     ]);
     expect(JSON.stringify(signIn.calls)).not.toContain(ada.email);
 
@@ -184,6 +183,7 @@ describe("analytics events", () => {
       modelAt("/pricing"),
       Message.GotBillingMessage({
         message: BillingMessage.CompletedSetInstantAlerts({
+          generation: 0,
           membership: { entitlement: FREE, instantAlerts: true },
         }),
       })
