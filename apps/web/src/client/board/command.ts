@@ -4,7 +4,7 @@ import {
   TRACKER_LIMIT,
 } from "@rat-stack/core/contracts";
 import type { TrackedJobValue } from "@rat-stack/core/contracts";
-import { Array, Effect, Option, pipe, Predicate, Schema } from "effect";
+import { Array, Cause, Effect, Option, pipe, Predicate, Schema } from "effect";
 import { Command, Dom, Render } from "foldkit";
 import { load, pushUrl, replaceUrl } from "foldkit/navigation";
 
@@ -15,7 +15,7 @@ import { Message } from "./message.js";
 import { Shortlist, TrackerChange } from "./model.js";
 import type { MarkedJobValue } from "./model.js";
 import { isRateLimited, JobQueries } from "./queries.js";
-import { importRequestsOf } from "./tracker.js";
+import { importRequestsOf, marksWithUnsent } from "./tracker.js";
 
 const SHORTLIST_KEY = "jobs.shortlist.v1";
 
@@ -211,20 +211,42 @@ export const ForgetSignInToken = Command.define("ForgetSignInToken", {
   messages: [Message.CompletedForgetSignInToken],
 });
 
+const storeShortlist = (marks: readonly MarkedJobValue[]) =>
+  Effect.try(() => {
+    window.localStorage.setItem(SHORTLIST_KEY, JSON.stringify(marks));
+  }).pipe(Effect.ignore);
+
 export const WriteShortlist = Command.define("WriteShortlist", {
   args: { marks: Shortlist },
   execute: ({ marks }) =>
-    Effect.sync(() => {
-      try {
-        window.localStorage.setItem(SHORTLIST_KEY, JSON.stringify(marks));
-      } catch {
-        return Message.CompletedWriteShortlist();
-      }
-
-      return Message.CompletedWriteShortlist();
-    }),
+    storeShortlist(marks).pipe(Effect.as(Message.CompletedWriteShortlist())),
   messages: [Message.CompletedWriteShortlist],
 });
+
+export const KeepUnsentMarks = Command.define("KeepUnsentMarks", {
+  args: { changes: Schema.Array(TrackerChange) },
+  execute: ({ changes }) =>
+    Effect.suspend(() => {
+      const marks = marksWithUnsent(storedShortlist(), changes);
+
+      return storeShortlist(marks).pipe(
+        Effect.as(Message.CompletedReadShortlist({ marks }))
+      );
+    }),
+  messages: [Message.CompletedReadShortlist],
+});
+
+export const ForgetStoredShortlist = Command.define("ForgetStoredShortlist", {
+  execute: forgetStoredShortlist.pipe(
+    Effect.as(Message.CompletedWriteShortlist())
+  ),
+  messages: [Message.CompletedWriteShortlist],
+});
+
+const TRACKER_UNREACHABLE_TEXT =
+  "Could not reach your tracker. Check your connection, then try again.";
+
+export const TRACKER_WRITE_TIMEOUT = "20 seconds";
 
 const trackerFailureText = (failure: { readonly _tag: string }) => {
   if (isRateLimited(failure)) {
@@ -249,8 +271,16 @@ const trackerFailureText = (failure: { readonly _tag: string }) => {
 
   return Predicate.isTagged(failure, "JobStoreUnavailable")
     ? "Your tracker is unavailable right now. Try again in a minute."
-    : "Could not reach your tracker. Check your connection, then try again.";
+    : TRACKER_UNREACHABLE_TEXT;
 };
+
+const trackerCauseText = <E extends { readonly _tag: string }>(
+  cause: Cause.Cause<E>
+) =>
+  Option.match(Cause.findErrorOption(cause), {
+    onNone: () => TRACKER_UNREACHABLE_TEXT,
+    onSome: trackerFailureText,
+  });
 
 const syncReply =
   (revision: number) =>
@@ -296,13 +326,19 @@ export const ImportStoredShortlist = Command.define("ImportStoredShortlist", {
 
       return Effect.gen(function* importStoredShortlist() {
         if (!Array.isReadonlyArrayNonEmpty(requests)) {
-          return { jobs: yield* queries.trackedJobs, waiting: 0 };
+          return {
+            jobs: yield* queries.trackedJobs.pipe(
+              Effect.timeout(TRACKER_WRITE_TIMEOUT)
+            ),
+            waiting: 0,
+          };
         }
 
         const imported = yield* Effect.forEach(
           Array.chunksOf(requests, MAX_IMPORTED_JOBS),
           (chunk) =>
             queries.importShortlist(chunk).pipe(
+              Effect.timeout(TRACKER_WRITE_TIMEOUT),
               Effect.tap(() =>
                 Effect.sync(() => {
                   completed += chunk.length;
@@ -311,14 +347,12 @@ export const ImportStoredShortlist = Command.define("ImportStoredShortlist", {
             )
         );
 
-        yield* forgetStoredShortlist;
-
         return { jobs: Array.lastNonEmpty(imported), waiting: 0 };
       }).pipe(
-        Effect.match({
-          onFailure: (failure) =>
+        Effect.matchCause({
+          onFailure: (cause) =>
             Message.FailedSyncTracker({
-              message: `Confirmed ${completed} of ${requests.length} browser jobs in your tracker. ${requests.length - completed} remain unconfirmed. Your browser list is kept; retrying skips jobs already tracked. ${trackerFailureText(failure)}`,
+              message: `Confirmed ${completed} of ${requests.length} browser jobs in your tracker. ${requests.length - completed} remain unconfirmed. Your browser list is kept; retrying skips jobs already tracked. ${trackerCauseText(cause)}`,
               revision,
             }),
           onSuccess: ({ jobs, waiting }) =>
@@ -339,10 +373,11 @@ export const SendTrackerChange = Command.define("SendTrackerChange", {
         Untrack: ({ jobId }) => queries.untrackJob(jobId),
       })
     ).pipe(
-      Effect.match({
-        onFailure: (failure) =>
+      Effect.timeout(TRACKER_WRITE_TIMEOUT),
+      Effect.matchCause({
+        onFailure: (cause) =>
           Message.FailedTrackerChange({
-            message: trackerFailureText(failure),
+            message: trackerCauseText(cause),
             revision,
           }),
         onSuccess: (jobs) => Message.SucceededTrackerChange({ jobs, revision }),

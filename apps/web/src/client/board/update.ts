@@ -40,8 +40,10 @@ import {
   FetchListing,
   FetchMoreJobs,
   FetchStats,
-  ImportStoredShortlist,
   ForgetSignInToken,
+  ForgetStoredShortlist,
+  ImportStoredShortlist,
+  KeepUnsentMarks,
   LoadUrl,
   PushUrl,
   ReadShortlist,
@@ -75,6 +77,7 @@ import {
   StatsState,
   TrackerChange,
   TrackerState,
+  TrackerWrite,
 } from "./model.js";
 import type {
   FlagsValue,
@@ -83,8 +86,10 @@ import type {
   MarkKindValue,
   ModelValue,
   PreloadValue,
+  QueuedWriteValue,
   RemoteTrackerValue,
   TrackerChangeValue,
+  TrackerWriteValue,
 } from "./model.js";
 import type { JobQueries } from "./queries.js";
 import {
@@ -272,7 +277,7 @@ const withFilters = (
     filters: () => filters,
     generation: () => generation,
     more: () => MoreState.Idle(),
-    savedSearches: SavedSearches.filtersChanged,
+    savedSearches: SavedSearches.filtersChanged(filters),
   });
 
   if (hasNoSelection(filters)) {
@@ -542,25 +547,44 @@ const synced = (model: ModelValue): UpdateReturn => {
   };
 };
 
+const writeCommand = ({ revision, write }: QueuedWriteValue) =>
+  TrackerWrite.match(write, {
+    Change: ({ change }) => SendTrackerChange({ change, revision }),
+    Import: () => ImportStoredShortlist({ revision }),
+  });
+
+const queuedWrite = (
+  model: ModelValue,
+  shown: RemoteTrackerValue,
+  write: TrackerWriteValue
+): UpdateReturn => {
+  const queued = { revision: model.trackerRevision + 1, write };
+
+  return {
+    commands: Array.isReadonlyArrayEmpty(shown.writes)
+      ? [writeCommand(queued)]
+      : [],
+    model: modifyFields(model, {
+      tracker: () =>
+        TrackerState.Remote({ ...shown, writes: [...shown.writes, queued] }),
+      trackerRevision: () => queued.revision,
+    }),
+  };
+};
+
 const sentChange = (
   model: ModelValue,
   tracker: RemoteTrackerValue,
   change: TrackerChangeValue
-): UpdateReturn => {
-  const revision = model.trackerRevision + 1;
-
-  return {
-    commands: [SendTrackerChange({ change, revision })],
-    model: modifyFields(model, {
-      tracker: () =>
-        changedTracker(
-          TrackerState.Remote({ ...tracker, problem: Option.none() }),
-          change
-        ),
-      trackerRevision: () => revision,
-    }),
-  };
-};
+): UpdateReturn =>
+  queuedWrite(
+    model,
+    changedTracker(
+      TrackerState.Remote({ ...tracker, problem: Option.none() }),
+      change
+    ),
+    TrackerWrite.Change({ change })
+  );
 
 const marked = (
   model: ModelValue,
@@ -620,24 +644,56 @@ const withTrackedJob = (
 const isCurrentRevision = (model: ModelValue, revision: number) =>
   revision === model.trackerRevision;
 
-const withServerTracker = (
+interface FinishedWrite {
+  readonly commands: readonly ReturnType<typeof writeCommand>[];
+  readonly tracker: RemoteTrackerValue;
+}
+
+const finishedWrite = (
   model: ModelValue,
-  revision: number,
-  jobs: RemoteTrackerValue["jobs"]
-): UpdateReturn => ({
-  model: pipe(
+  revision: number
+): Option.Option<FinishedWrite> =>
+  pipe(
     remoteOf(model),
-    Option.filter(() => isCurrentRevision(model, revision)),
-    Option.match({
-      onNone: () => model,
-      onSome: (tracker) =>
-        modifyFields(model, {
-          tracker: () =>
-            TrackerState.Remote({ ...tracker, adding: [], jobs, loaded: true }),
-        }),
+    Option.filter((tracker) =>
+      Option.exists(
+        Array.head(tracker.writes),
+        (head) => head.revision === revision
+      )
+    ),
+    Option.map((tracker) => {
+      const rest = tracker.writes.slice(1);
+
+      return {
+        commands: pipe(
+          Array.head(rest),
+          Option.map(writeCommand),
+          Option.toArray
+        ),
+        tracker: TrackerState.Remote({ ...tracker, writes: rest }),
+      };
     })
-  ),
-});
+  );
+
+const withServerJobs = (
+  tracker: RemoteTrackerValue,
+  jobs: RemoteTrackerValue["jobs"]
+): RemoteTrackerValue =>
+  Array.reduce(
+    tracker.writes,
+    TrackerState.Remote({ ...tracker, adding: [], jobs, loaded: true }),
+    (shown, { write }) =>
+      TrackerWrite.match(write, {
+        Change: ({ change }) => changedTracker(shown, change),
+        Import: () => shown,
+      })
+  );
+
+const withTracker = (model: ModelValue, tracker: RemoteTrackerValue) =>
+  modifyFields(model, { tracker: () => TrackerState.Remote(tracker) });
+
+const withServerList = (model: ModelValue, tracker: RemoteTrackerValue) =>
+  modifyFields(withTracker(model, tracker), { marks: () => [] });
 
 const withTrackerProblem = (model: ModelValue, message: string): ModelValue =>
   Option.match(remoteOf(model), {
@@ -665,22 +721,23 @@ const withOffer = (
 const movedShortlist = (model: ModelValue): UpdateReturn =>
   pipe(
     remoteOf(model),
-    Option.map(({ offer }) => offer),
-    Option.filter(Schema.is(ImportOffer.Asking)),
-    Option.match({
-      onNone: () => ({ model }),
-      onSome: ({ count }) => {
-        const revision = model.trackerRevision + 1;
-
-        return {
-          commands: [ImportStoredShortlist({ revision })],
-          model: modifyFields(
-            withOffer(model, () => ImportOffer.Moving({ count })),
-            { trackerRevision: () => revision }
-          ),
-        };
-      },
-    })
+    Option.flatMap((tracker) =>
+      pipe(
+        Option.some(tracker.offer),
+        Option.filter(Schema.is(ImportOffer.Asking)),
+        Option.map(({ count }) =>
+          queuedWrite(
+            model,
+            TrackerState.Remote({
+              ...tracker,
+              offer: ImportOffer.Moving({ count }),
+            }),
+            TrackerWrite.Import()
+          )
+        )
+      )
+    ),
+    Option.getOrElse(() => ({ model }))
   );
 
 const followedBilling = (step: UpdateReturn): UpdateReturn =>
@@ -701,6 +758,16 @@ const followedBilling = (step: UpdateReturn): UpdateReturn =>
     }),
   });
 
+const unsentChanges = (
+  tracker: RemoteTrackerValue
+): readonly TrackerChangeValue[] =>
+  Array.flatMap(tracker.writes.slice(1), ({ write }) =>
+    TrackerWrite.match(write, {
+      Change: ({ change }) => [change],
+      Import: () => [],
+    })
+  );
+
 const followedSession = (taken: UpdateReturn): UpdateReturn => {
   const step = followedBilling(taken);
   const { account, tracker } = step.model;
@@ -718,8 +785,19 @@ const followedSession = (taken: UpdateReturn): UpdateReturn => {
   }
 
   if (Schema.is(SessionState.SignedOut)(account.session) && !isLocal) {
+    const unsent = pipe(
+      remoteOf(step.model),
+      Option.map(unsentChanges),
+      Option.getOrElse(() => [])
+    );
+
     return {
-      commands: [...(step.commands ?? []), ReadShortlist()],
+      commands: [
+        ...(step.commands ?? []),
+        Array.isReadonlyArrayEmpty(unsent)
+          ? ReadShortlist()
+          : KeepUnsentMarks({ changes: unsent }),
+      ],
       model: modifyFields(step.model, {
         marks: () => [],
         tracker: () => TrackerState.Local(),
@@ -984,17 +1062,35 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
     CompletedReadShortlist: ({ marks }) => ({
       model: modifyFields(model, { marks: () => marks }),
     }),
-    CompletedSyncTracker: ({ jobs, revision, waiting }) => {
-      const cleared = modifyFields(model, { marks: () => [] });
-
-      return withServerTracker(
-        isCurrentRevision(model, revision)
-          ? withOffer(cleared, (offer) => offerAfterSync(offer, waiting))
-          : cleared,
-        revision,
-        jobs
-      );
-    },
+    CompletedSyncTracker: ({ jobs, revision, waiting }) =>
+      Option.match(finishedWrite(model, revision), {
+        onNone: () =>
+          Schema.is(TrackerState.Local)(model.tracker)
+            ? { commands: [ReadShortlist()], model }
+            : {
+                model: pipe(
+                  remoteOf(model),
+                  Option.filter(() => isCurrentRevision(model, revision)),
+                  Option.match({
+                    onNone: () => model,
+                    onSome: (tracker) =>
+                      withServerList(model, {
+                        ...withServerJobs(tracker, jobs),
+                        offer: Schema.is(ImportOffer.Moving)(tracker.offer)
+                          ? tracker.offer
+                          : offerAfterSync(tracker.offer, waiting),
+                      }),
+                  })
+                ),
+              },
+        onSome: ({ commands, tracker }) => ({
+          commands: [ForgetStoredShortlist(), ...commands],
+          model: withServerList(model, {
+            ...withServerJobs(tracker, jobs),
+            offer: offerAfterSync(tracker.offer, waiting),
+          }),
+        }),
+      }),
     CompletedTrackAnalytics: () => ({ model }),
     CompletedWriteShortlist: () => ({ model }),
     FailedCopy: () => ({
@@ -1039,18 +1135,39 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
           : model,
     }),
     FailedFetchStats: () => ({ model }),
-    FailedSyncTracker: ({ message: failure, revision }) => ({
-      model: isCurrentRevision(model, revision)
-        ? withOffer(withTrackerProblem(model, failure), offerAfterFailure)
-        : model,
-    }),
-    FailedTrackerChange: ({ message: failure, revision }) => {
-      const flagged = withTrackerProblem(model, failure);
+    FailedSyncTracker: ({ message: failure, revision }) =>
+      Option.match(finishedWrite(model, revision), {
+        onNone: () => ({
+          model: isCurrentRevision(model, revision)
+            ? withTrackerProblem(model, failure)
+            : model,
+        }),
+        onSome: ({ commands, tracker }) => {
+          const flagged = withTracker(model, {
+            ...tracker,
+            offer: offerAfterFailure(tracker.offer),
+            problem: Option.some(failure),
+          });
 
-      return isCurrentRevision(model, revision)
-        ? synced(flagged)
-        : { model: flagged };
-    },
+          return Array.isReadonlyArrayEmpty(tracker.writes)
+            ? synced(flagged)
+            : { commands, model: flagged };
+        },
+      }),
+    FailedTrackerChange: ({ message: failure, revision }) =>
+      Option.match(finishedWrite(model, revision), {
+        onNone: () => ({ model }),
+        onSome: ({ commands, tracker }) => {
+          const flagged = withTracker(model, {
+            ...tracker,
+            problem: Option.some(failure),
+          });
+
+          return Array.isReadonlyArrayEmpty(tracker.writes)
+            ? synced(flagged)
+            : { commands, model: flagged };
+        },
+      }),
     GotAccountMessage: ({ message: accountMessage }) => {
       const taken = foldAccount(model, accountMessage);
       const previous = model.account.session;
@@ -1066,6 +1183,11 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
         Predicate.isTagged(accountMessage, "ClickedSignOut") ||
         Predicate.isTagged(accountMessage, "CompletedSignOut");
 
+      const switched =
+        Schema.is(SessionState.SignedIn)(previous) &&
+        Schema.is(SessionState.SignedIn)(current) &&
+        !sameOwner;
+
       const ownerLeft =
         Schema.is(SessionState.SignedIn)(previous) &&
         !sameOwner &&
@@ -1078,6 +1200,7 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
               agentTokens: AgentTokens.invalidated,
               billing: (billing) =>
                 ownerLeft ? Billing.signedOut(billing) : billing,
+              tracker: (tracker) => (switched ? TrackerState.Local() : tracker),
             }),
           }
         : taken;
@@ -1179,7 +1302,13 @@ const handled = (model: ModelValue, message: MessageValue): UpdateReturn =>
       model: modifyFields(model, { stats: () => StatsState.Loaded({ stats }) }),
     }),
     SucceededTrackerChange: ({ jobs, revision }) =>
-      withServerTracker(model, revision, jobs),
+      Option.match(finishedWrite(model, revision), {
+        onNone: () => ({ model }),
+        onSome: ({ commands, tracker }) => ({
+          commands,
+          model: withTracker(model, withServerJobs(tracker, jobs)),
+        }),
+      }),
     ToggledProFilters: ({ isOpen }) => ({
       model: modifyFields(model, { proFiltersOpen: () => isOpen }),
     }),

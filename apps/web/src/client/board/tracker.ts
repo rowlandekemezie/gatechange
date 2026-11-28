@@ -5,7 +5,7 @@ import type {
 } from "@rat-stack/core/contracts";
 import { Array, Option, pipe, Schema } from "effect";
 
-import { ImportOffer, TrackerChange, TrackerState } from "./model.js";
+import { ImportOffer, MarkKind, TrackerChange, TrackerState } from "./model.js";
 import type {
   ImportOfferValue,
   MarkedJobValue,
@@ -54,6 +54,7 @@ export const unloadedTracker = TrackerState.Remote({
   loaded: false,
   offer: ImportOffer.None(),
   problem: Option.none(),
+  writes: [],
 });
 
 const withoutJob = (
@@ -134,3 +135,27 @@ export const offerAfterFailure = (offer: ImportOfferValue): ImportOfferValue =>
   Schema.is(ImportOffer.Moving)(offer)
     ? ImportOffer.Asking({ count: offer.count })
     : offer;
+
+const withoutMark = (marks: readonly MarkedJobValue[], id: string) =>
+  pipe(
+    marks,
+    Array.filter((mark) => mark.id !== id)
+  );
+
+export const marksWithUnsent = (
+  marks: readonly MarkedJobValue[],
+  changes: readonly TrackerChangeValue[]
+): readonly MarkedJobValue[] =>
+  Array.reduce(changes, marks, (kept, change) =>
+    TrackerChange.match<readonly MarkedJobValue[]>(change, {
+      Note: () => kept,
+      Track: ({ job: { jobId, snapshot, stage } }) =>
+        Schema.is(MarkKind)(stage)
+          ? [
+              { ...snapshot, id: jobId, kind: stage },
+              ...withoutMark(kept, jobId),
+            ]
+          : kept,
+      Untrack: ({ jobId }) => withoutMark(kept, jobId),
+    })
+  );
