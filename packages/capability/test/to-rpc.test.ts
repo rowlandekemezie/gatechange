@@ -4,20 +4,14 @@ import { HttpRouter } from "effect/http";
 import { RpcSerialization, RpcServer, RpcTest } from "effect/rpc";
 import type * as Rpc from "effect/rpc/Rpc";
 
-import {
-  Approval,
-  ApprovalDenied,
-  defineContract,
-  implement,
-  toRpc,
-  toRpcGroup,
-} from "../src/index.js";
-import type {
-  AnyCapability,
-  ContractsOf,
-  RpcProjection,
-  RpcsOf,
-} from "../src/index.js";
+import { Approval, ApprovalDenied } from "../src/approval.js";
+import { defineContract } from "../src/contract.js";
+import type { AnyCapability } from "../src/contract.js";
+import { implement } from "../src/implement.js";
+import { toRpcGroup } from "../src/to-rpc-group.js";
+import type { RpcsOf } from "../src/to-rpc-group.js";
+import { toRpc } from "../src/to-rpc.js";
+import type { ContractsOf, RpcProjection } from "../src/to-rpc.js";
 import { Greeter, approved, echo, greet } from "./fixtures.js";
 import { NotFound } from "./not-found.js";
 

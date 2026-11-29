@@ -23,8 +23,6 @@ export const SaveState = defineTaggedUnion({
   Saving: { filters: SearchFilters },
 });
 
-export type SaveStateValue = typeof SaveState.Type;
-
 export const Model = Schema.Struct({
   deleting: Schema.Array(Schema.String),
   revision: Schema.Finite,

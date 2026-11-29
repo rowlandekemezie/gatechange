@@ -35,7 +35,7 @@ agent   ─▶ Website ─▶ /mcp ─▶ JobsBackend ─▶ D1
 | Path | What it holds |
 | --- | --- |
 | `packages/core` | Schemas, contracts, role and region classifiers, ranking, feed scheduling, source terms, and the ingest run |
-| `packages/capability` | Turns one contract into RPC, HTTP, MCP and CLI endpoints |
+| `packages/capability` | Turns one contract into RPC and MCP endpoints |
 | `packages/job-sources` | Feed adapters for each job board and aggregator, and the company list in `src/boards.ts` |
 | `packages/job-store` | The D1 store and its migrations |
 | `packages/job-enrichment` | The Workers AI enricher and its queue |
