@@ -56,7 +56,7 @@ export const inspectFile = implement(inspectFileContract, ({ path }) =>
 
 The handler input comes from the contract. Its Effect requirements and expected failures stay typed. `implement` supplies the approval gate when the contract requires it.
 
-If the action needs a service, follow a port such as `packages/core/src/job-store.ts`. Use a `Context.Service` class. Capture dependencies in `make` and keep `static layer` beside it.
+If the action needs a service, declare its port in core as a `Context.Service` class, as `packages/core/src/job-store.ts` does for `JobStore`. Build the live implementation in the adapter package, as `makeJobStore` and `jobStoreLayer` in `packages/job-store/src/store.ts` do.
 
 ## 3. Register it
 
