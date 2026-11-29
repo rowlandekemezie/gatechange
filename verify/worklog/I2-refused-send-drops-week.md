@@ -25,3 +25,7 @@ A passing control in the same file shows the quota path works. A quota refusal r
 ## Suggested fix shape
 
 Put the guard in the write. Give `DigestMailerUnavailable` a "never sent" flag. Set it for codes that prove a refusal before delivery and for token failures, and release the claim for it as the quota path does. No query or schema change. If the fix instead adds a `Failed` status to `alert_sends` or changes `dueRecipients`, run the cost check and `EXPLAIN QUERY PLAN` on `dueRecipients` before coding.
+
+## Fixed in #166
+
+`DigestMailerUnavailable` now carries `delivery: "QuotaExhausted" | "Refused" | "Unknown"`, set by `deliveryOf` in the mailer. `Refused` covers the sender, domain and account setup codes in the Email Sending `send()` table (`REFUSED_ERROR_CODES`) and an unsubscribe token that cannot be signed. A `Refused` failure releases the claim and ends the run, as a quota failure does, so a later run retries the week. `Unknown` keeps the claim, so "a next cron window preserves unknown delivery" still holds.
