@@ -80,10 +80,18 @@ export {
   applyBillingChange,
   Billing,
   BillingChange,
+  CHECKOUT_CLAIM_MILLIS,
+  CHECKOUT_OPEN_MILLIS,
   entitlementOfAccount,
 } from "./billing.js";
 
-export { BillingStore } from "./billing-store.js";
+export { BillingStore, CheckoutSlot } from "./billing-store.js";
+
+export type {
+  CheckoutClaim,
+  CheckoutSlotValue,
+  OpenedCheckout,
+} from "./billing-store.js";
 
 export { BillingFailure } from "./billing-errors.js";
 
@@ -93,6 +101,7 @@ export type {
   BillingChangeValue,
   BillingOutcome,
   CheckoutRequest,
+  CheckoutSession,
   SubscriptionChange,
 } from "./billing.js";
 

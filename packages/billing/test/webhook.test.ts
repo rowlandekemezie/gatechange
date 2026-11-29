@@ -561,9 +561,14 @@ describe("Stripe events to billing changes", () => {
 });
 
 describe("checkout session request", () => {
-  it("tags the session and the subscription with the member and bills their linked customer", () => {
+  it("tags the session and the subscription with the member, bills their linked customer and expires the session when its slot frees", () => {
     const request = checkoutSessionRequest(
-      { account: ada, customer: "cus_TestAda", plan: "Yearly" },
+      {
+        account: ada,
+        customer: "cus_TestAda",
+        expiresAt: 1_793_002_100_999,
+        plan: "Yearly",
+      },
       "price_yearly",
       Option.none(),
       "https://jobs.example"
@@ -573,6 +578,7 @@ describe("checkout session request", () => {
       cancel_url: "https://jobs.example/pricing",
       client_reference_id: "user_ada",
       customer: "cus_TestAda",
+      expires_at: 1_793_002_100,
       line_items: [{ price: "price_yearly", quantity: 1 }],
       managed_payments: { enabled: false },
       metadata: { account_id: "user_ada" },
@@ -613,7 +619,12 @@ describe("checkout session request", () => {
         });
 
         const failure = yield* billing
-          .checkout({ account: ada, customer: "cus_TestAda", plan: "Monthly" })
+          .checkout({
+            account: ada,
+            customer: "cus_TestAda",
+            expiresAt: 0,
+            plan: "Monthly",
+          })
           .pipe(
             Effect.flip,
             Effect.provide(
@@ -650,7 +661,8 @@ describe("checkout session request", () => {
         const entries: unknown[] = [];
 
         const billing = makeBilling({
-          createCheckout: () => Effect.succeed({ url: "https://pay.example" }),
+          createCheckout: () =>
+            Effect.succeed({ id: "cs_test_1", url: "https://pay.example" }),
           createCustomer: () =>
             Effect.fail(
               new InvalidRequestError({

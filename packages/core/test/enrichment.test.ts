@@ -353,8 +353,11 @@ describe("enrichListing", () => {
                 BillingStore.of({
                   accountOfCustomer: () => Effect.die("unused"),
                   applySubscription: () => Effect.die("unused"),
+                  claimCheckout: () => Effect.die("unused"),
                   customerOf: () => Effect.die("unused"),
                   linkCustomer: () => Effect.die("unused"),
+                  openCheckout: () => Effect.die("unused"),
+                  releaseCheckout: () => Effect.die("unused"),
                   subscriptionsOf: () => Effect.die("unused"),
                 })
               ),
@@ -2337,8 +2340,11 @@ describe("enrichListing", () => {
                 BillingStore.of({
                   accountOfCustomer: () => Effect.die("unused"),
                   applySubscription: () => Effect.die("unused"),
+                  claimCheckout: () => Effect.die("unused"),
                   customerOf: () => Effect.die("unused"),
                   linkCustomer: () => Effect.die("unused"),
+                  openCheckout: () => Effect.die("unused"),
+                  releaseCheckout: () => Effect.die("unused"),
                   subscriptionsOf: () => Effect.die("unused"),
                 })
               ),

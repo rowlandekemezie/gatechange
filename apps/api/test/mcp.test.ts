@@ -218,8 +218,11 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
         BillingStore.of({
           accountOfCustomer: unserved("accountOfCustomer"),
           applySubscription: unserved("applySubscription"),
+          claimCheckout: unserved("claimCheckout"),
           customerOf: unserved("customerOf"),
           linkCustomer: unserved("linkCustomer"),
+          openCheckout: unserved("openCheckout"),
+          releaseCheckout: unserved("releaseCheckout"),
           subscriptionsOf: (account) =>
             Effect.succeed(
               account === pro.id || account === otherPro.id

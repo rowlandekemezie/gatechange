@@ -11,6 +11,7 @@ export interface CheckoutSessionRequest {
   readonly client_reference_id: string;
   readonly customer: string;
   readonly discounts?: { coupon: string }[];
+  readonly expires_at: number;
   readonly line_items: { price: string; quantity: number }[];
   readonly managed_payments: { enabled: boolean };
   readonly metadata: Record<string, string>;
@@ -40,7 +41,7 @@ export interface SalePrice {
 export interface StripeSessions<E> {
   readonly createCheckout: (
     request: CheckoutSessionRequest
-  ) => Effect.Effect<{ readonly url?: string | null }, E>;
+  ) => Effect.Effect<{ readonly id: string; readonly url?: string | null }, E>;
   readonly createCustomer: (
     request: CustomerRequest
   ) => Effect.Effect<{ readonly id: string }, E>;
@@ -68,6 +69,7 @@ export const checkoutSessionRequest = (
       onNone: () => ({}),
       onSome: (id) => ({ discounts: [{ coupon: id }] }),
     }),
+    expires_at: Math.floor(request.expiresAt / 1000),
     line_items: [{ price, quantity: 1 }],
     managed_payments: { enabled: false },
     metadata,
@@ -135,9 +137,11 @@ export const makeBilling = <E>(sessions: StripeSessions<E>) =>
           )
           .pipe(Effect.catch(unavailable("checkout")));
 
-        return yield* Effect.fromOption(Option.fromNullishOr(session.url)).pipe(
-          Effect.catch(unavailable("checkout url"))
-        );
+        const url = yield* Effect.fromOption(
+          Option.fromNullishOr(session.url)
+        ).pipe(Effect.catch(unavailable("checkout url")));
+
+        return { id: session.id, url };
       }),
     createCustomer: (account) =>
       Effect.gen(function* createCustomer() {
