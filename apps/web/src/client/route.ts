@@ -41,6 +41,7 @@ import {
   Filters,
   inOrderOf,
   salarySteps,
+  SEARCH_LENGTH,
   Sort,
 } from "./board/filters.js";
 import type { FiltersValue, PayFloorValue } from "./board/filters.js";
@@ -410,6 +411,48 @@ export const routeOfUrl = parseUrlWithFallback(
 );
 
 export const boardUrl = (filters: FiltersValue) => boardRouter({ filters });
+
+const isOneOf = (values: readonly (string | number)[]) => (raw: string) =>
+  Option.isSome(fromSlug(values)(raw));
+
+const isListOf = (values: readonly (string | number)[]) => (raw: string) =>
+  raw === "" || raw.split(",").every(isOneOf(values));
+
+const boardParamChecks: Readonly<
+  Record<keyof BoardQueryValue, (raw: string) => boolean>
+> = {
+  age: isOneOf(ageWindows),
+  currency: isOneOf(currencies),
+  level: isListOf(seniorities),
+  pay: isOneOf(salarySteps),
+  place: isListOf(regionGroups),
+  q: (raw) => raw.length <= SEARCH_LENGTH,
+  role: isListOf(roleLevels),
+  salary: (raw) => raw === SALARY_LISTED,
+  sort: isOneOf(Sort.literals),
+};
+
+const isBoardParam = (name: string): name is keyof BoardQueryValue =>
+  Object.hasOwn(boardParamChecks, name);
+
+export const cacheableBoardPathOf = (
+  search: URLSearchParams,
+  filters: FiltersValue
+): Option.Option<string> => {
+  const names = [...search.keys()];
+
+  const recognized =
+    names.length === new Set(names).size &&
+    [...search].every(
+      ([name, raw]) => isBoardParam(name) && boardParamChecks[name](raw)
+    );
+
+  const path = boardUrl(filters);
+
+  return recognized && path !== boardUrl(defaultFilters)
+    ? Option.some(path)
+    : Option.none();
+};
 
 export const canonicalPathOf = (route: RouteValue) =>
   Route.match<Option.Option<string>>(route, {

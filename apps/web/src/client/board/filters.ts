@@ -10,6 +10,8 @@ import { Array, pipe, Schema } from "effect";
 
 export const FIRST_PAGE_SIZE = 15;
 
+export const SEARCH_LENGTH = 80;
+
 export const MORE_PAGE_SIZE = 25;
 
 export const AgeWindow = Schema.Literals([1, 3, 7, 14, 30, 3650]);
@@ -98,7 +100,7 @@ export const queryOf = (
   roles: filters.roles,
   salaryFloor: filters.salaryFloor,
   salaryListed: filters.salaryListed,
-  search: filters.search.trim().slice(0, 80),
+  search: filters.search.trim().slice(0, SEARCH_LENGTH),
   seniorities: filters.seniorities,
   sort: filters.sort,
 });
