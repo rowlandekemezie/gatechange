@@ -66,6 +66,8 @@ export { DigestMailer } from "./digest-mailer.js";
 
 export { DigestMailerUnavailable } from "./digest-mailer-unavailable.js";
 
+export type { MailDeliveryValue } from "./digest-mailer-unavailable.js";
+
 export { SavedSearchLimit } from "./saved-search-limit.js";
 
 export { AlreadyPro } from "./already-pro.js";

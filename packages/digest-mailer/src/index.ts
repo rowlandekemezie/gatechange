@@ -1,4 +1,5 @@
 import { DigestMailer, DigestMailerUnavailable } from "@rat-stack/core";
+import type { MailDeliveryValue } from "@rat-stack/core";
 import { Effect, Predicate } from "effect";
 import type { Redacted } from "effect";
 
@@ -42,11 +43,18 @@ export const QUOTA_ERROR_CODES: ReadonlySet<string> = new Set([
   "E_RATE_LIMIT_EXCEEDED",
 ]);
 
+export const REFUSED_ERROR_CODES: ReadonlySet<string> = new Set([
+  "E_ACCOUNT_SUSPENDED",
+  "E_EMAIL_SENDING_NOT_READY",
+  "E_SENDER_DOMAIN_NOT_AVAILABLE",
+  "E_SENDER_DOMAIN_NOT_CONFIGURED",
+  "E_SENDER_NOT_VERIFIED",
+]);
+
 const DIAGNOSTIC_CODES: ReadonlySet<string> = new Set([
   ...QUOTA_ERROR_CODES,
+  ...REFUSED_ERROR_CODES,
   "E_RECIPIENT_SUPPRESSED",
-  "E_SENDER_DOMAIN_NOT_AVAILABLE",
-  "E_SENDER_NOT_VERIFIED",
 ]);
 
 const codeOf = (failure: SendFailure) =>
@@ -55,8 +63,23 @@ const codeOf = (failure: SendFailure) =>
     ? failure.cause.code
     : "";
 
-export const isQuotaFailure = (failure: SendFailure) =>
-  QUOTA_ERROR_CODES.has(codeOf(failure));
+export const deliveryOf = (failure: SendFailure): MailDeliveryValue => {
+  const code = codeOf(failure);
+
+  if (QUOTA_ERROR_CODES.has(code)) {
+    return "QuotaExhausted";
+  }
+
+  return REFUSED_ERROR_CODES.has(code) ? "Refused" : "Unknown";
+};
+
+const tokenFailed = () =>
+  Effect.fail(
+    new DigestMailerUnavailable({
+      delivery: "Refused",
+      message: "Unsubscribe token could not be signed",
+    })
+  );
 
 export const makeDigestMailer = (settings: DigestMailerSettings) =>
   DigestMailer.of({
@@ -66,22 +89,26 @@ export const makeDigestMailer = (settings: DigestMailerSettings) =>
         digest.account,
         settings.unsubscribeTokenVersion
       ).pipe(
+        Effect.catchDefect(tokenFailed),
         Effect.flatMap((token) =>
-          settings.send(
-            digestEmail(settings.sender, digest, {
-              siteOrigin: settings.siteOrigin,
-              unsubscribeToken: token,
-            })
-          )
-        ),
-        Effect.mapError(
-          (failure) =>
-            new DigestMailerUnavailable({
-              message: DIAGNOSTIC_CODES.has(codeOf(failure))
-                ? `Email sending failed (${codeOf(failure)})`
-                : "Email sending failed",
-              quotaExhausted: isQuotaFailure(failure),
-            })
+          settings
+            .send(
+              digestEmail(settings.sender, digest, {
+                siteOrigin: settings.siteOrigin,
+                unsubscribeToken: token,
+              })
+            )
+            .pipe(
+              Effect.mapError(
+                (failure) =>
+                  new DigestMailerUnavailable({
+                    delivery: deliveryOf(failure),
+                    message: DIAGNOSTIC_CODES.has(codeOf(failure))
+                      ? `Email sending failed (${codeOf(failure)})`
+                      : "Email sending failed",
+                  })
+              )
+            )
         ),
         Effect.asVoid
       ),

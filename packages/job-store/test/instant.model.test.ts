@@ -262,8 +262,8 @@ describe("instant alerts", () => {
                 }
 
                 return yield* new DigestMailerUnavailable({
+                  delivery: quotaExhausted ? "QuotaExhausted" : "Unknown",
                   message: "send failed",
-                  quotaExhausted,
                 });
               }),
           });
@@ -367,7 +367,8 @@ describe("instant alerts", () => {
                 pro,
                 windowStartOf(NOW) + index * INSTANT_WINDOW_MILLIS,
                 NOW + index * INSTANT_WINDOW_MILLIS,
-                1000
+                1000,
+                NOW + index * INSTANT_WINDOW_MILLIS
               )
             )
           );
@@ -378,7 +379,8 @@ describe("instant alerts", () => {
               pro,
               windowStartOf(NOW + DAY_MILLIS + INSTANT_WINDOW_MILLIS),
               NOW + DAY_MILLIS + INSTANT_WINDOW_MILLIS,
-              1000
+              1000,
+              NOW + DAY_MILLIS + INSTANT_WINDOW_MILLIS
             )
           );
 
@@ -462,10 +464,24 @@ const changingBeforeClaim = (
 
       return AlertStore.of({
         ...real,
-        claimDigest: (cadence, account, periodStart, now, dailyLimit) =>
+        claimDigest: (
+          cadence,
+          account,
+          periodStart,
+          now,
+          dailyLimit,
+          seenUntil
+        ) =>
           change(real).pipe(
             Effect.andThen(
-              real.claimDigest(cadence, account, periodStart, now, dailyLimit)
+              real.claimDigest(
+                cadence,
+                account,
+                periodStart,
+                now,
+                dailyLimit,
+                seenUntil
+              )
             )
           ),
       });

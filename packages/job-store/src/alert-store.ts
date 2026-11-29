@@ -51,6 +51,8 @@ const RecipientRow = Schema.Struct({
 
 const TotalRow = Schema.Struct({ total: Schema.Finite });
 
+const SettledRow = Schema.Struct({ until: Schema.Finite });
+
 const searchOfRow = (row: typeof SearchRow.Type): SavedSearchValue => ({
   createdAt: row.created_at,
   filters: { regions: row.regions, roles: row.roles, search: row.search },
@@ -103,13 +105,13 @@ export const makeAlertStore = Effect.gen(function* makeAlertStore() {
       .pipe(Effect.map(Array.map(searchOfRow)));
 
   return AlertStore.of({
-    claimDigest: (cadence, account, periodStart, now, dailyLimit) =>
+    claimDigest: (cadence, account, periodStart, now, dailyLimit, seenUntil) =>
       sql
         .batch("claimDigest", [
           cadence === "Instant"
             ? statement(
-                `INSERT INTO instant_sends (account_id, window_start, status, claimed_at)
-SELECT ?, ?, 'Claimed', ?
+                `INSERT INTO instant_sends (account_id, window_start, status, claimed_at, seen_until)
+SELECT ?, ?, 'Claimed', ?, ?
 WHERE (SELECT COUNT(*) FROM instant_sends WHERE claimed_at >= ?) < ?
   AND (SELECT COUNT(*) FROM instant_sends WHERE account_id = ? AND claimed_at > ?) < ?
   AND EXISTS (SELECT 1 FROM instant_alerts WHERE account_id = ?)
@@ -119,6 +121,7 @@ ON CONFLICT (account_id, window_start) DO NOTHING`,
                   account,
                   periodStart,
                   now,
+                  seenUntil,
                   now - DAY_MILLIS,
                   dailyLimit,
                   account,
@@ -129,8 +132,8 @@ ON CONFLICT (account_id, window_start) DO NOTHING`,
                 ]
               )
             : statement(
-                `INSERT INTO alert_sends (account_id, period_start, status, claimed_at)
-SELECT ?, ?, 'Claimed', ?
+                `INSERT INTO alert_sends (account_id, period_start, status, claimed_at, seen_until)
+SELECT ?, ?, 'Claimed', ?, ?
 WHERE (SELECT COUNT(*) FROM alert_sends WHERE claimed_at >= ?) < ?
   AND (SELECT COUNT(*) FROM alert_sends WHERE account_id = ? AND claimed_at > ?) < ?
   AND NOT EXISTS (SELECT 1 FROM alert_unsubscribes WHERE account_id = ?)
@@ -139,6 +142,7 @@ ON CONFLICT (account_id, period_start) DO NOTHING`,
                   account,
                   periodStart,
                   now,
+                  seenUntil,
                   now - DAY_MILLIS,
                   dailyLimit,
                   account,
@@ -167,7 +171,7 @@ ON CONFLICT (account_id, period_start) DO NOTHING`,
           cadence === "Instant"
             ? statement(
                 `SELECT s.id, s.account_id, s.roles, s.regions, s.search, s.frequency, s.created_at, u.email,
-  MAX(i.enabled_at, COALESCE((SELECT MAX(COALESCE(a.sent_at, a.claimed_at)) FROM instant_sends AS a WHERE a.account_id = s.account_id), 0)) AS last_sent_at
+  MAX(i.enabled_at, COALESCE((SELECT MAX(COALESCE(a.seen_until, a.sent_at, a.claimed_at)) FROM instant_sends AS a WHERE a.account_id = s.account_id), 0)) AS last_sent_at
 FROM saved_searches AS s
 JOIN "user" AS u ON u.id = s.account_id
 JOIN instant_alerts AS i ON i.account_id = s.account_id
@@ -189,7 +193,7 @@ ORDER BY s.account_id, s.created_at`,
               )
             : statement(
                 `SELECT s.id, s.account_id, s.roles, s.regions, s.search, s.frequency, s.created_at, u.email,
-  (SELECT MAX(COALESCE(a.sent_at, a.claimed_at)) FROM alert_sends AS a WHERE a.account_id = s.account_id) AS last_sent_at
+  (SELECT MAX(COALESCE(a.seen_until, a.sent_at, a.claimed_at)) FROM alert_sends AS a WHERE a.account_id = s.account_id) AS last_sent_at
 FROM saved_searches AS s JOIN "user" AS u ON u.id = s.account_id
 WHERE u.emailVerified = 1
   ${account === undefined ? "" : "AND s.account_id = ?"}
@@ -214,13 +218,13 @@ ORDER BY s.account_id, s.created_at`,
         )
         .pipe(Effect.map((rows) => rows.some((row) => row.total > 0))),
 
-    jobsSeenSince: (since) =>
+    jobsSeenBetween: (since, until) =>
       sql
         .all(
-          "jobsSeenSince",
+          "jobsSeenBetween",
           statement(
-            `SELECT ${jobColumns} FROM jobs WHERE first_seen_at >= ? AND departed_at IS NULL`,
-            [since]
+            `SELECT ${jobColumns} FROM jobs WHERE first_seen_at >= ? AND first_seen_at < ? AND departed_at IS NULL`,
+            [since, until]
           ),
           JobRow
         )
@@ -335,6 +339,25 @@ ON CONFLICT (account_id) DO NOTHING`,
               ]),
         ])
         .pipe(Effect.asVoid),
+
+    settledUntil: (now) =>
+      sql
+        .all(
+          "settledUntil",
+          statement(
+            "SELECT CASE WHEN held_until > ? AND started_at < ? THEN started_at ELSE ? END AS until FROM ingest_lease WHERE id = 1",
+            [now, now, now]
+          ),
+          SettledRow
+        )
+        .pipe(
+          Effect.map((rows) =>
+            Option.match(Array.head(rows), {
+              onNone: () => now,
+              onSome: (row) => row.until,
+            })
+          )
+        ),
 
     unsubscribe: (account, at) =>
       sql
