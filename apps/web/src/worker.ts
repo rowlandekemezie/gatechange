@@ -7,7 +7,12 @@ import { fromString } from "foldkit/url";
 import { hasNoSelection, queryOf } from "./client/board/filters.js";
 import { Preload } from "./client/board/model.js";
 import { collectListing, isListingRoute } from "./client/listing.js";
-import { canonicalPathOf, Route, routeOfUrl } from "./client/route.js";
+import {
+  cacheableBoardPathOf,
+  canonicalPathOf,
+  Route,
+  routeOfUrl,
+} from "./client/route.js";
 import type { RouteValue } from "./client/route.js";
 import {
   CANONICAL_REDIRECT_CACHE_CONTROL,
@@ -222,6 +227,8 @@ const preloadOf = (
 
 const PAGE_PREFIXES = ["/jobs/", "/companies/", "/roles/"];
 
+const isFilteredBoard = (url: URL) => url.pathname === "/" && url.search !== "";
+
 const isPage = (pathname: string) =>
   ["/", "/pricing", "/about", "/privacy", "/terms", "/contact"].includes(
     pathname
@@ -242,6 +249,25 @@ const pageUrlOf = (url: URL, route: RouteValue) => {
   return pageUrl;
 };
 
+const cachedPageUrlOf = (url: URL, route: RouteValue): Option.Option<URL> => {
+  if (!Schema.is(Route.Board)(route) || url.search === "") {
+    return Option.some(pageUrlOf(url, route));
+  }
+
+  return Option.map(
+    cacheableBoardPathOf(url.searchParams, route.filters),
+    (path) => new URL(path, url.origin)
+  );
+};
+
+const busyBoard = (shell: string) => {
+  const busy = respond(shell, "text/html", 429);
+
+  busy.headers.set("retry-after", String(RETRY_AFTER_SECONDS));
+
+  return busy;
+};
+
 const servePage = (
   bindings: EdgeBindings,
   request: Request,
@@ -251,11 +277,13 @@ const servePage = (
   Effect.gen(function* serveRenderedPage() {
     const route = routeOfUrl(yield* Effect.fromOption(fromString(url.href)));
 
-    const pageUrl = pageUrlOf(url, route);
+    const cachedUrl = cachedPageUrlOf(url, route);
+
+    const pageUrl = Option.getOrElse(cachedUrl, () => url);
 
     const shell = yield* shellOf(bindings.ASSETS, url.origin);
 
-    const fresh = Effect.gen(function* renderFreshPage() {
+    const render = Effect.gen(function* renderFreshPage() {
       const preload = yield* preloadOf(
         bindings.BACKEND,
         route,
@@ -269,7 +297,15 @@ const servePage = (
       return respond(page.html, "text/html", page.status);
     });
 
-    if (Schema.is(Route.Board)(route) && url.search !== "") {
+    const fresh = isFilteredBoard(url)
+      ? Effect.flatMap(
+          // @effect-diagnostics-next-line asyncFunction:off -- The Rate Limiting binding is Promise-based.
+          Effect.promise(async () => await readAllowed(request, bindings)),
+          (allowed) => (allowed ? render : Effect.succeed(busyBoard(shell)))
+        )
+      : render;
+
+    if (Option.isNone(cachedUrl)) {
       const response = yield* fresh;
 
       response.headers.set("cache-control", PRIVATE_CACHE_CONTROL);
@@ -277,7 +313,7 @@ const servePage = (
       return Option.some(response);
     }
 
-    const key = yield* pageKeyOf(pageUrl, shell);
+    const key = yield* pageKeyOf(cachedUrl.value, shell);
 
     return Option.some(yield* throughEdgeCache(request, key, lifetime, fresh));
   }).pipe(
@@ -419,21 +455,6 @@ const tooManyAgentCalls = (request: Request) =>
     { headers: { "retry-after": String(RETRY_AFTER_SECONDS) }, status: 429 }
   );
 
-// @effect-diagnostics-next-line asyncFunction:off -- The ASSETS binding is Promise-based.
-const busyBoard = async (bindings: EdgeBindings, url: URL) => {
-  const shell = await bindings.ASSETS.fetch(new URL("/", url.origin));
-
-  const busy = new Response(shell.body, {
-    headers: shell.headers,
-    status: 429,
-  });
-
-  busy.headers.set("cache-control", PRIVATE_CACHE_CONTROL);
-  busy.headers.set("retry-after", String(RETRY_AFTER_SECONDS));
-
-  return busy;
-};
-
 // @effect-diagnostics-next-line asyncFunction:off -- Cloudflare's module Worker contract is a Promise-returning fetch handler.
 const respondTo = async (
   request: Request,
@@ -488,18 +509,10 @@ const respondTo = async (
     return withoutSharedCache(route, await bindings.BACKEND.fetch(request));
   }
 
-  const filteredBoard = url.pathname === "/" && url.search !== "";
-
-  const busy = filteredBoard && !(await readAllowed(request, bindings));
-
-  const site =
+  const served =
     route === "public"
-      ? serveSite(request, url, bindings, lifetime)
-      : Effect.succeedNone;
-
-  const served = busy
-    ? Option.some(await busyBoard(bindings, url))
-    : await Effect.runPromise(site);
+      ? await Effect.runPromise(serveSite(request, url, bindings, lifetime))
+      : Option.none<Response>();
 
   const response = await Effect.runPromise(
     withAnalyticsKey(
@@ -516,7 +529,7 @@ const respondTo = async (
   );
 
   return bindings.SITE_INDEXING === "index" &&
-    !filteredBoard &&
+    !isFilteredBoard(url) &&
     response.status !== 404
     ? response
     : noindex(response);
