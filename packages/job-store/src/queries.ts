@@ -205,7 +205,8 @@ export const listJobsStatement = (
     `${filtered.sql}
 SELECT ${rankedColumns}, ranked.departed_at,
   ${openedAt("COALESCE(history.first_seen_at, ranked.first_seen_at)")} AS opened_at,
-  COALESCE(history.reposts, 0) AS reposts
+  COALESCE(history.reposts, 0) AS reposts,
+  COUNT(*) OVER () AS total
 FROM ranked LEFT JOIN job_history AS history ON history.fingerprint = ranked.fingerprint
 WHERE duplicate_rank = 1
 ORDER BY ${order}
