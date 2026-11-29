@@ -1,6 +1,6 @@
 ---
 name: add-a-capability
-description: Learn how one contract and its handler become a command, HTTP route, MCP tool, browser RPC, and sandbox call.
+description: Learn how one contract and its handler become a browser RPC and an MCP tool.
 plain: "Define one contract, bind one handler, register it once, and every surface projects the same action."
 diagram: |-
   1 defineContract
@@ -10,7 +10,7 @@ diagram: |-
   3 register
       capabilities tuple
   4 project
-      CLI HTTP MCP RPC code
+      RPC MCP
   5 test the handler
 ---
 
@@ -56,17 +56,11 @@ export const inspectFile = implement(inspectFileContract, ({ path }) =>
 
 The handler input comes from the contract. Its Effect requirements and expected failures stay typed. `implement` supplies the approval gate when the contract requires it.
 
-If the action needs a service, copy `packages/core/src/file-inspector.ts`. Use a `Context.Service` class. Capture dependencies in `make` and keep `static layer` beside it.
+If the action needs a service, follow a port such as `packages/core/src/job-store.ts`. Use a `Context.Service` class. Capture dependencies in `make` and keep `static layer` beside it.
 
 ## 3. Register it
 
-Add the implementation to the `capabilities` tuple consumed by its composition root. For the CLI example, that tuple lives in `packages/core/src/inspect-file.ts`:
-
-```ts
-import { doThing } from "./do-thing.js";
-
-export const capabilities = [inspectFile, doThing] as const;
-```
+Add the implementation to the `capabilities` tuple in `packages/core/src/capabilities.ts`, which `/rpc` serves. If agents should call it too, also add it to `freeAgentCapabilities` or `proAgentCapabilities` there, which `/mcp` serves.
 
 The order is public. The tuple feeds the projections. A projection builds a callable interface from capabilities.
 
@@ -74,12 +68,8 @@ The order is public. The tuple feeds the projections. A projection builds a call
 
 The RPC and MCP projections take implemented capabilities. They read names, schemas, annotations, and approval settings from `capability.contract`.
 
-- HTTP adds `POST /doThing` and updates OpenAPI.
-- MCP (Model Context Protocol) adds a `doThing` tool with the same schemas and flags.
-- The sandbox catalogue adds `tools.doThing(input)`.
-- Sandbox calls decode input, run the same handler, then encode the result.
-
-`toCommand` builds one CLI command from the registered tuple. Open `apps/cli/src/command.ts` only when the command needs a positional argument, custom renderer, or alias. Use `name`, `positional`, and `render` for those cases. `toCommand` adds `--json`; do not parse fields again or call the service directly.
+- RPC (`toRpc`) serves `doThing` to the browser over `/rpc`.
+- MCP (Model Context Protocol, `toToolkit`) adds a `doThing` tool with the same schemas and flags, when the capability is in an agent tuple.
 
 RPC means remote procedure call: a client calls a named server operation. Browser clients import contracts from `@rat-stack/core/contracts` and `toRpcGroup` from `@rat-stack/capability/rpc-group`; they do not import a handler or the server-side `toRpc` projection.
 
@@ -89,7 +79,7 @@ Use `@effect/vitest` and run Effects with `it.effect` or `it.layer`. Do not call
 
 1. Test the handler's output, expected failures, annotations, and approval behavior.
 2. Add projection tests when the projection changes. Check that client RPC groups can be built from contracts alone.
-3. Add a command-line end-to-end test when the new capability changes the command tree or a public interface.
+3. Add an MCP test in `apps/api/test/mcp.test.ts` when the capability is served to agents.
 
 Use `Schema.encodeEffect` to check encoded results and `Effect.flip` to inspect expected errors.
 
