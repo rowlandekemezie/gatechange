@@ -174,7 +174,7 @@ const billingSelling = (
       Effect.sync(() => {
         checkouts.push(request);
 
-        return { url: "https://pay.example" };
+        return { id: "cs_test_1", url: "https://pay.example" };
       }),
     createCustomer: () => Effect.succeed({ id: "cus_ada" }),
     createPortal: () => Effect.succeed({ url: "https://portal.example" }),
@@ -201,6 +201,7 @@ describe("checkout with configured plans", () => {
       yield* billing.checkout({
         account: ada,
         customer: "cus_ada",
+        expiresAt: 0,
         plan: "Weekly",
       });
 
@@ -214,7 +215,12 @@ describe("checkout with configured plans", () => {
       const checkouts: CheckoutSessionRequest[] = [];
 
       const failure = yield* billingSelling(checkouts)
-        .checkout({ account: ada, customer: "cus_ada", plan: "Monthly" })
+        .checkout({
+          account: ada,
+          customer: "cus_ada",
+          expiresAt: 0,
+          plan: "Monthly",
+        })
         .pipe(Effect.flip);
 
       expect(failure._tag).toBe("BillingUnavailable");
@@ -240,11 +246,13 @@ describe("checkout with configured plans", () => {
         yield* billing.checkout({
           account: ada,
           customer: "cus_ada",
+          expiresAt: 0,
           plan: "Monthly",
         });
         yield* billing.checkout({
           account: ada,
           customer: "cus_ada",
+          expiresAt: 0,
           plan: "Weekly",
         });
 

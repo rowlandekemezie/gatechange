@@ -1,6 +1,7 @@
 import {
   AccountId,
   BillingStore,
+  CheckoutSlot,
   Plan,
   SubscriptionStatus,
 } from "@rat-stack/core";
@@ -27,6 +28,12 @@ const SubscriptionRow = Schema.Struct({
 const CustomerRow = Schema.Struct({ customer_id: Schema.NonEmptyString });
 
 const AccountRow = Schema.Struct({ account_id: AccountId });
+
+const CheckoutStartRow = Schema.Struct({
+  expires_at: Schema.Finite,
+  plan: Plan,
+  url: Schema.NullOr(Schema.NonEmptyString),
+});
 
 const recordOfRow = (
   row: typeof SubscriptionRow.Type
@@ -101,6 +108,49 @@ WHERE (excluded.event_created, excluded.event_rank, excluded.event_id)
         ])
         .pipe(Effect.map(([applied]) => applied?.changes === 1)),
 
+    claimCheckout: (claim) =>
+      Effect.gen(function* claimCheckout() {
+        const [claimed] = yield* sql.batch("claimCheckout", [
+          statement(
+            `INSERT INTO checkout_starts (account_id, plan, session_id, url, started_at, expires_at)
+VALUES (?, ?, NULL, NULL, ?, ?)
+ON CONFLICT (account_id) DO UPDATE SET
+  plan = excluded.plan,
+  session_id = NULL,
+  url = NULL,
+  started_at = excluded.started_at,
+  expires_at = excluded.expires_at
+WHERE checkout_starts.expires_at <= excluded.started_at`,
+            [claim.account, claim.plan, claim.startedAt, claim.heldUntil]
+          ),
+        ]);
+
+        if (claimed?.changes === 1) {
+          return CheckoutSlot.Claimed();
+        }
+
+        const held = yield* sql.all(
+          "heldCheckout",
+          statement(
+            "SELECT plan, url, expires_at FROM checkout_starts WHERE account_id = ? AND expires_at > ?",
+            [claim.account, claim.startedAt]
+          ),
+          CheckoutStartRow
+        );
+
+        return Option.match(Array.head(held), {
+          onNone: () => CheckoutSlot.Opening(),
+          onSome: (row) =>
+            row.url === null
+              ? CheckoutSlot.Opening()
+              : CheckoutSlot.Open({
+                  expiresAt: row.expires_at,
+                  plan: row.plan,
+                  url: row.url,
+                }),
+        });
+      }),
+
     customerOf: (account) =>
       sql
         .all(
@@ -125,6 +175,32 @@ WHERE (excluded.event_created, excluded.event_rank, excluded.event_id)
 SELECT id, ?, ? FROM "user" WHERE id = ?
 ON CONFLICT DO NOTHING`,
             [customer, at, account]
+          ),
+        ])
+        .pipe(Effect.asVoid),
+
+    openCheckout: (claim, opened) =>
+      sql
+        .batch("openCheckout", [
+          statement(
+            "UPDATE checkout_starts SET session_id = ?, url = ?, expires_at = ? WHERE account_id = ? AND started_at = ?",
+            [
+              opened.sessionId,
+              opened.url,
+              opened.expiresAt,
+              claim.account,
+              claim.startedAt,
+            ]
+          ),
+        ])
+        .pipe(Effect.map(([kept]) => kept?.changes === 1)),
+
+    releaseCheckout: (claim) =>
+      sql
+        .batch("releaseCheckout", [
+          statement(
+            "DELETE FROM checkout_starts WHERE account_id = ? AND started_at = ?",
+            [claim.account, claim.startedAt]
           ),
         ])
         .pipe(Effect.asVoid),

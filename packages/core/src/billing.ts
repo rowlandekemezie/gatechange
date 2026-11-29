@@ -13,15 +13,25 @@ import type {
 export interface CheckoutRequest {
   readonly account: AccountValue;
   readonly customer: string;
+  readonly expiresAt: number;
   readonly plan: PlanValue;
 }
+
+export interface CheckoutSession {
+  readonly id: string;
+  readonly url: string;
+}
+
+export const CHECKOUT_OPEN_MILLIS = 35 * 60 * 1000;
+
+export const CHECKOUT_CLAIM_MILLIS = 60 * 1000;
 
 export class Billing extends Context.Service<
   Billing,
   {
     readonly checkout: (
       request: CheckoutRequest
-    ) => Effect.Effect<string, BillingUnavailable>;
+    ) => Effect.Effect<CheckoutSession, BillingUnavailable>;
     readonly createCustomer: (
       account: AccountValue
     ) => Effect.Effect<string, BillingUnavailable>;
