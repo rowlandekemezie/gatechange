@@ -22,3 +22,7 @@ The test is marked `it.effect.fails`. A fix flips it.
 ## Suggested fix shape
 
 Put the guard in the write. Stamp `first_seen_at` on insert with the time that feed's rows are written, not the run's start. The board's "new" badge and the alert window then read the same clock. This touches no query or schema. If the fix instead changes the alert query, for example a lookback by the lease length plus per-member dedup, run the cloudflare-cost-guard check and `EXPLAIN QUERY PLAN` on `jobsSeenSince` first.
+
+## Fixed in #166
+
+The fix keeps `first_seen_at` as the run's start and changes the alert cursor instead. Each alert run reads `settledUntil` from `ingest_lease`. While a run holds the lease, the alert mails only listings first seen before that run's start and records that time as the claim's `seen_until` (migration `0017_alert_seen_until.sql`). The next alert starts there. The weekly digest uses the same path, so the inferred :07 case is fixed too and is covered by `packages/job-store/test/alert-delivery.model.test.ts`.

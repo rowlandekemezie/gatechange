@@ -115,13 +115,27 @@ const unsubscribingBeforeClaim = (member: AccountIdValue) =>
 
       return AlertStore.of({
         ...real,
-        claimDigest: (cadence, account, periodStart, now, dailyLimit) =>
+        claimDigest: (
+          cadence,
+          account,
+          periodStart,
+          now,
+          dailyLimit,
+          seenUntil
+        ) =>
           (account === member
             ? real.unsubscribe(member, now)
             : Effect.void
           ).pipe(
             Effect.andThen(
-              real.claimDigest(cadence, account, periodStart, now, dailyLimit)
+              real.claimDigest(
+                cadence,
+                account,
+                periodStart,
+                now,
+                dailyLimit,
+                seenUntil
+              )
             )
           ),
       });

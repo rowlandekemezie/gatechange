@@ -235,7 +235,7 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
           deleteSearch: unserved("deleteSearch"),
           dueRecipients: unserved("dueRecipients"),
           instantAlertsOf: unserved("instantAlertsOf"),
-          jobsSeenSince: unserved("jobsSeenSince"),
+          jobsSeenBetween: unserved("jobsSeenBetween"),
           markSent: unserved("markSent"),
           releaseDigest: unserved("releaseDigest"),
           saveSearch: (owner, filters, createdAt) => {
@@ -254,6 +254,7 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
           searchesOf: unserved("searchesOf"),
           sendsSince: unserved("sendsSince"),
           setInstantAlerts: unserved("setInstantAlerts"),
+          settledUntil: unserved("settledUntil"),
           unsubscribe: unserved("unsubscribe"),
         })
       ),

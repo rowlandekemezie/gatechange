@@ -20,7 +20,8 @@ export class AlertStore extends Context.Service<
       account: AccountIdValue,
       periodStart: number,
       now: number,
-      dailyLimit: number
+      dailyLimit: number,
+      seenUntil: number
     ) => Effect.Effect<boolean, JobStoreUnavailable>;
     readonly deleteSearch: (
       owner: AccountIdValue,
@@ -32,8 +33,9 @@ export class AlertStore extends Context.Service<
       now: number,
       account?: AccountIdValue
     ) => Effect.Effect<readonly DigestRecipient[], JobStoreUnavailable>;
-    readonly jobsSeenSince: (
-      since: number
+    readonly jobsSeenBetween: (
+      since: number,
+      until: number
     ) => Effect.Effect<readonly JobValue[], JobStoreUnavailable>;
     readonly instantAlertsOf: (
       account: AccountIdValue
@@ -56,6 +58,9 @@ export class AlertStore extends Context.Service<
       createdAt: number,
       limit: number
     ) => Effect.Effect<Option.Option<SavedSearchValue>, JobStoreUnavailable>;
+    readonly settledUntil: (
+      now: number
+    ) => Effect.Effect<number, JobStoreUnavailable>;
     readonly searchesOf: (
       owner: AccountIdValue
     ) => Effect.Effect<readonly SavedSearchValue[], JobStoreUnavailable>;

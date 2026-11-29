@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AccountId, MAX_DIGEST_JOBS } from "@rat-stack/core";
-import type { Digest, JobValue } from "@rat-stack/core";
+import type { Digest, JobValue, MailDeliveryValue } from "@rat-stack/core";
 import { Array, Effect, Option, Redacted } from "effect";
 
 import {
@@ -211,17 +211,17 @@ describe("digest email", () => {
           ).mailer.send(digest([job("x")]))
         );
 
-        expect(failure.quotaExhausted).toBe(false);
+        expect(failure.delivery).toBe("Unknown");
       })
   );
 
-  it.effect.each<readonly [string, boolean]>([
-    ["E_DAILY_LIMIT_EXCEEDED", true],
-    ["E_RECIPIENT_SUPPRESSED", false],
-    ["recipient.privacy@example.com", false],
+  it.effect.each<readonly [string, MailDeliveryValue]>([
+    ["E_DAILY_LIMIT_EXCEEDED", "QuotaExhausted"],
+    ["E_RECIPIENT_SUPPRESSED", "Unknown"],
+    ["recipient.privacy@example.com", "Unknown"],
   ])(
     "does not expose provider messages or arbitrary codes for %s",
-    ([code, quotaExhausted]) =>
+    ([code, delivery]) =>
       Effect.gen(function* safeDiagnostic() {
         const failure = yield* capture(
           Effect.fail({
@@ -233,27 +233,50 @@ describe("digest email", () => {
           .mailer.send(digest([job("privacy")]))
           .pipe(Effect.flip);
 
-        expect(failure.quotaExhausted).toBe(quotaExhausted);
+        expect(failure.delivery).toBe(delivery);
         expect(failure.message).not.toContain("recipient.privacy@example.com");
         expect(failure.message).not.toContain("private-provider-detail");
         expect(failure.message).not.toContain("token=");
       })
   );
 
-  it.effect("reports quota errors from Email Sending so the run can stop", () =>
-    Effect.gen(function* quota() {
-      const daily = yield* Effect.flip(failingSend("E_DAILY_LIMIT_EXCEEDED"));
+  it.effect.each<readonly [string, MailDeliveryValue]>([
+    ["E_DAILY_LIMIT_EXCEEDED", "QuotaExhausted"],
+    ["E_RATE_LIMIT_EXCEEDED", "QuotaExhausted"],
+    ["E_SENDER_NOT_VERIFIED", "Refused"],
+    ["E_SENDER_DOMAIN_NOT_AVAILABLE", "Refused"],
+    ["E_SENDER_DOMAIN_NOT_CONFIGURED", "Refused"],
+    ["E_EMAIL_SENDING_NOT_READY", "Refused"],
+    ["E_ACCOUNT_SUSPENDED", "Refused"],
+    ["E_RECIPIENT_SUPPRESSED", "Unknown"],
+    ["E_DELIVERY_FAILED", "Unknown"],
+    ["E_INTERNAL_SERVER_ERROR", "Unknown"],
+    ["E_VALIDATION_ERROR", "Unknown"],
+  ])("classifies Email Sending code %s as %s delivery", ([code, delivery]) =>
+    Effect.gen(function* classify() {
+      const failure = yield* Effect.flip(failingSend(code));
 
-      const suppressed = yield* Effect.flip(
-        failingSend("E_RECIPIENT_SUPPRESSED")
-      );
-
-      expect([daily.quotaExhausted, suppressed.quotaExhausted]).toEqual([
-        true,
-        false,
-      ]);
-      expect(daily.message).toContain("E_DAILY_LIMIT_EXCEEDED");
+      expect(failure.delivery).toBe(delivery);
     })
+  );
+
+  it.effect(
+    "reports an unsubscribe token that cannot be signed as refused before any send",
+    () =>
+      Effect.gen(function* unsignable() {
+        const sent: DigestEmail[] = [];
+
+        const failure = yield* makeDigestMailer({
+          secret: Redacted.make(""),
+          send: (email) => Effect.sync(() => sent.push(email)),
+          sender: "digest@gatechange.dev",
+          siteOrigin: ORIGIN,
+        })
+          .send(digest([job("x")]))
+          .pipe(Effect.flip);
+
+        expect([failure.delivery, sent.length]).toEqual(["Refused", 0]);
+      })
   );
 });
 
