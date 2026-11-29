@@ -3,6 +3,8 @@ import { Array, Effect, Order, pipe, Predicate, Schema } from "effect";
 import { AccountId } from "./account.js";
 import type { AccountIdValue } from "./account.js";
 import { AlertStore } from "./alert-store.js";
+import { provedNotSent } from "./digest-mailer-unavailable.js";
+import type { MailDeliveryValue } from "./digest-mailer-unavailable.js";
 import { DigestMailer } from "./digest-mailer.js";
 import { paidFeaturesAllowed } from "./entitlement.js";
 import { fingerprintOf } from "./job-store.js";
@@ -183,17 +185,28 @@ export interface DigestReceipt {
   readonly failed: number;
   readonly periodStart: number;
   readonly quotaExhausted: boolean;
+  readonly refused: boolean;
   readonly sent: number;
   readonly skipped: number;
 }
 
-type SendOutcome = "Sent" | "Skipped" | "Failed" | "QuotaExhausted";
+type SendOutcome = "Sent" | "Skipped" | "Failed" | "QuotaExhausted" | "Refused";
+
+const failedOutcome = {
+  QuotaExhausted: "QuotaExhausted",
+  Refused: "Refused",
+  Unknown: "Failed",
+} as const satisfies Record<MailDeliveryValue, SendOutcome>;
+
+const endsRun = (outcome: SendOutcome) =>
+  outcome === "QuotaExhausted" || outcome === "Refused";
 
 const deliver = Effect.fn("deliverDigest")(function* deliverDigest(
   selected: Digest,
   jobs: readonly JobValue[],
   now: number,
-  dailyLimit: number
+  dailyLimit: number,
+  seenUntil: number
 ) {
   const store = yield* AlertStore;
   const mailer = yield* DigestMailer;
@@ -234,7 +247,8 @@ const deliver = Effect.fn("deliverDigest")(function* deliverDigest(
     digest.account,
     digest.periodStart,
     now,
-    dailyLimit
+    dailyLimit,
+    seenUntil
   );
 
   if (!claimed) {
@@ -246,7 +260,7 @@ const deliver = Effect.fn("deliverDigest")(function* deliverDigest(
   return yield* mailer.send(digest).pipe(
     Effect.matchEffect({
       onFailure: (failure) =>
-        (failure.quotaExhausted
+        (provedNotSent(failure.delivery)
           ? store.releaseDigest(
               digest.cadence,
               digest.account,
@@ -257,12 +271,11 @@ const deliver = Effect.fn("deliverDigest")(function* deliverDigest(
           Effect.tap(() =>
             Effect.logWarning("digest send failed", {
               account: digest.account,
+              delivery: failure.delivery,
               message: failure.message,
             })
           ),
-          Effect.as<SendOutcome>(
-            failure.quotaExhausted ? "QuotaExhausted" : "Failed"
-          )
+          Effect.as<SendOutcome>(failedOutcome[failure.delivery])
         ),
       onSuccess: () =>
         store
@@ -298,11 +311,13 @@ const runAlerts = Effect.fn("runAlerts")(function* runAlerts(
     )
   );
 
+  const seenUntil = yield* store.settledUntil(now);
   const recipients = yield* store.dueRecipients(cadence, periodStart, now);
 
   const jobs = Array.isReadonlyArrayNonEmpty(recipients)
-    ? yield* store.jobsSeenSince(
-        Math.min(...recipients.map((recipient) => recipient.since))
+    ? yield* store.jobsSeenBetween(
+        Math.min(...recipients.map((recipient) => recipient.since)),
+        seenUntil
       )
     : [];
 
@@ -318,12 +333,13 @@ const runAlerts = Effect.fn("runAlerts")(function* runAlerts(
       digest,
       jobs,
       now,
-      dailySendsFor(cadence, plan.dailySendLimit)
+      dailySendsFor(cadence, plan.dailySendLimit),
+      seenUntil
     );
 
     outcomes.push(outcome);
 
-    if (outcome === "QuotaExhausted") {
+    if (endsRun(outcome)) {
       break;
     }
   }
@@ -331,9 +347,13 @@ const runAlerts = Effect.fn("runAlerts")(function* runAlerts(
   const receipt: DigestReceipt = {
     due: recipients.length,
     empty: digests.length - withMatches.length,
-    failed: count(outcomes, "Failed") + count(outcomes, "QuotaExhausted"),
+    failed:
+      count(outcomes, "Failed") +
+      count(outcomes, "QuotaExhausted") +
+      count(outcomes, "Refused"),
     periodStart,
     quotaExhausted: outcomes.includes("QuotaExhausted"),
+    refused: outcomes.includes("Refused"),
     sent: count(outcomes, "Sent"),
     skipped: count(outcomes, "Skipped") + withMatches.length - outcomes.length,
   };

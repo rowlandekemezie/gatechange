@@ -150,7 +150,7 @@ const mailedIds = (sent: readonly Digest[]) =>
   sent.map((digest) => digest.jobs.map((job) => job.id));
 
 describe("ingest and alert interleaving", () => {
-  it.effect.fails(
+  it.effect(
     "EveryMatchIsMailed: a listing an ingest writes after an instant alert has run still reaches the next alert",
     () =>
       withStores(
@@ -227,8 +227,8 @@ describe("ingest and alert interleaving", () => {
               DigestMailer.of({
                 send: () =>
                   new DigestMailerUnavailable({
+                    delivery: "QuotaExhausted",
                     message: "Email sending failed (E_DAILY_LIMIT_EXCEEDED)",
-                    quotaExhausted: true,
                   }),
               })
             )
@@ -242,7 +242,7 @@ describe("ingest and alert interleaving", () => {
       )
   );
 
-  it.effect.fails(
+  it.effect(
     "EveryMatchIsMailed: a weekly digest the mailer refused before sending still delivers its listings later",
     () =>
       withStores(
@@ -266,8 +266,8 @@ describe("ingest and alert interleaving", () => {
               DigestMailer.of({
                 send: () =>
                   new DigestMailerUnavailable({
+                    delivery: "Refused",
                     message: "Email sending failed (E_SENDER_NOT_VERIFIED)",
-                    quotaExhausted: false,
                   }),
               })
             )

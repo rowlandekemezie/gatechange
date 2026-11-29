@@ -88,8 +88,9 @@ const makeOutbox = () => {
 
           return Effect.fail(
             new DigestMailerUnavailable({
+              delivery:
+                current === "QuotaExhausted" ? "QuotaExhausted" : "Unknown",
               message: "mailer down",
-              quotaExhausted: current === "QuotaExhausted",
             })
           );
         }),
@@ -623,7 +624,8 @@ describe("weekly saved-search digests", () => {
 
           const claims = yield* Effect.forEach(
             [ada, bob, cy],
-            (account) => store.claimDigest("Weekly", account, MONDAY, NOW, 2),
+            (account) =>
+              store.claimDigest("Weekly", account, MONDAY, NOW, 2, NOW),
             { concurrency: "unbounded" }
           );
 
@@ -635,7 +637,8 @@ describe("weekly saved-search digests", () => {
               cy,
               MONDAY + WEEK_MILLIS,
               NOW + DAY_MILLIS + 1,
-              2
+              2,
+              NOW + DAY_MILLIS + 1
             )
           ).toBe(true);
         })
@@ -701,7 +704,8 @@ describe("weekly saved-search digests", () => {
               ada,
               MONDAY + week * WEEK_MILLIS,
               MONDAY + 6 * DAY_MILLIS + week,
-              1000
+              1000,
+              MONDAY + 6 * DAY_MILLIS + week
             )
           )
         );

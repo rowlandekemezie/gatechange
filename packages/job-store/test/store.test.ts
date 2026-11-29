@@ -73,6 +73,66 @@ const ids = (jobs: readonly JobValue[]) =>
 
 describe("D1 job store queries", () => {
   it.effect(
+    "reports the deduplicated total on every page, including one past the end",
+    () =>
+      withStore(
+        Effect.gen(function* pagedTotals() {
+          const store = yield* JobStore;
+
+          yield* store.replaceFeed(
+            "greenhouse:acme",
+            [
+              job({ feed: "greenhouse:acme", id: "acme:1" }),
+              job({
+                feed: "greenhouse:acme",
+                id: "acme:2",
+                title: "Director of Engineering",
+              }),
+              job({
+                feed: "greenhouse:acme",
+                id: "acme:3",
+                title: "VP of Engineering",
+              }),
+            ],
+            NOW
+          );
+          yield* store.replaceFeed(
+            "remotive:all",
+            [
+              job({
+                feed: "remotive:all",
+                id: "remotive:1",
+                source: "Remotive",
+              }),
+            ],
+            NOW
+          );
+
+          const totals = yield* Effect.forEach([0, 1, 2, 3, 9], (offset) =>
+            store
+              .list(query({ limit: 1, offset }), NOW, SourceName.literals)
+              .pipe(Effect.map(({ jobs, total }) => [jobs.length, total]))
+          );
+
+          const none = yield* store.list(
+            query({ search: "absent" }),
+            NOW,
+            SourceName.literals
+          );
+
+          expect(totals).toStrictEqual([
+            [1, 3],
+            [1, 3],
+            [1, 3],
+            [0, 3],
+            [0, 3],
+          ]);
+          expect(none).toStrictEqual({ jobs: [], total: 0 });
+        })
+      )
+  );
+
+  it.effect(
     "exact public company lookup is bounded and counts every matching role beyond 500",
     () =>
       withStore(

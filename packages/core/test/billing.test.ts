@@ -186,7 +186,7 @@ const layerOf = (world: World) =>
         dueRecipients: unused,
         instantAlertsOf: (account) =>
           Effect.sync(() => world.instant.has(account)),
-        jobsSeenSince: unused,
+        jobsSeenBetween: unused,
         markSent: unused,
         releaseDigest: unused,
         saveSearch: unused,
@@ -200,6 +200,7 @@ const layerOf = (world: World) =>
               world.instant.delete(account);
             }
           }),
+        settledUntil: unused,
         unsubscribe: unused,
       })
     )
