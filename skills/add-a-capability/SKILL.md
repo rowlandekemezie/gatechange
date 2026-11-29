@@ -68,11 +68,11 @@ import { doThing } from "./do-thing.js";
 export const capabilities = [inspectFile, doThing] as const;
 ```
 
-The order is public. The tuple feeds the projections and code-mode declarations. A projection builds a callable interface from capabilities.
+The order is public. The tuple feeds the projections. A projection builds a callable interface from capabilities.
 
 ## 4. Project the implementation
 
-The CLI, HTTP, MCP, RPC, and code-mode projections take implemented capabilities. They read names, schemas, annotations, and approval settings from `capability.contract`.
+The RPC and MCP projections take implemented capabilities. They read names, schemas, annotations, and approval settings from `capability.contract`.
 
 - HTTP adds `POST /doThing` and updates OpenAPI.
 - MCP (Model Context Protocol) adds a `doThing` tool with the same schemas and flags.
