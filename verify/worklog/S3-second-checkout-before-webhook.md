@@ -1,6 +1,6 @@
 # S3: a second checkout before the first payment lands
 
-Fixed in #PR.
+Fixed in #165.
 
 ## The bug
 
