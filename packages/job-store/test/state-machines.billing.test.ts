@@ -10,6 +10,7 @@ import {
   Billing,
   BillingStore,
   BillingUnavailable,
+  CHECKOUT_CLAIM_MILLIS,
   CHECKOUT_OPEN_MILLIS,
   CurrentViewer,
   entitlementOf,
@@ -17,7 +18,17 @@ import {
   Viewer,
 } from "@rat-stack/core";
 import type { CheckoutRequest, PlanValue } from "@rat-stack/core";
-import { Clock, Effect, Layer, Match, Predicate, Result, Schema } from "effect";
+import {
+  Clock,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Match,
+  Predicate,
+  Result,
+  Schema,
+} from "effect";
 import { RpcTest } from "effect/rpc";
 import { TestClock } from "effect/testing";
 
@@ -98,15 +109,46 @@ const resumedInTheSameSecond = (cancelId: string, resumeId: string) => {
   };
 };
 
+interface StripeHold {
+  readonly entered: Deferred.Deferred<true>;
+  readonly release: Deferred.Deferred<true, BillingUnavailable>;
+}
+
+interface StripeState {
+  calls: number;
+  down: boolean;
+  hold: StripeHold | undefined;
+  sessions: number;
+}
+
 const checkoutWorld = () => {
   const checkouts: CheckoutRequest[] = [];
-  const stripe = { down: false };
+
+  const stripe: StripeState = {
+    calls: 0,
+    down: false,
+    hold: undefined,
+    sessions: 0,
+  };
 
   const layer = Layer.succeed(
     Billing,
     Billing.of({
-      checkout: (request) =>
-        Effect.yieldNow.pipe(
+      checkout: (request) => {
+        stripe.calls += 1;
+        stripe.sessions += stripe.down ? 0 : 1;
+        const session = stripe.sessions;
+        const { hold } = stripe;
+        stripe.hold = undefined;
+
+        return Effect.yieldNow.pipe(
+          Effect.andThen(
+            hold === undefined
+              ? Effect.void
+              : Deferred.succeed(hold.entered, true).pipe(
+                  Effect.andThen(Deferred.await(hold.release))
+                )
+          ),
           Effect.andThen(
             stripe.down
               ? Effect.fail(
@@ -116,12 +158,13 @@ const checkoutWorld = () => {
                   checkouts.push(request);
 
                   return {
-                    id: `cs_test_${checkouts.length}`,
-                    url: `https://checkout.stripe.test/${checkouts.length}`,
+                    id: `cs_test_${session}`,
+                    url: `https://checkout.stripe.test/${session}`,
                   };
                 })
           )
-        ),
+        );
+      },
       createCustomer: () => Effect.succeed("cus_ada"),
       plans: [
         {
@@ -184,6 +227,44 @@ const pressUpgrade = (
         )
       )
     )
+  );
+
+const lateSession = (stripeAnswers: "succeeds" | "fails") =>
+  withBilling(
+    Effect.gen(function* lateTab() {
+      yield* addAda;
+      const world = checkoutWorld();
+
+      const hold: StripeHold = {
+        entered: yield* Deferred.make<true>(),
+        release: yield* Deferred.make<true, BillingUnavailable>(),
+      };
+
+      world.stripe.hold = hold;
+
+      const tabA = yield* Effect.forkChild(pressUpgrade(world));
+      yield* Deferred.await(hold.entered);
+      yield* TestClock.adjust(CHECKOUT_CLAIM_MILLIS);
+
+      const tabB = yield* pressUpgrade(world);
+
+      yield* stripeAnswers === "succeeds"
+        ? Deferred.succeed(hold.release, true)
+        : Deferred.fail(
+            hold.release,
+            new BillingUnavailable({ message: "Stripe is down." })
+          );
+
+      const lateA = yield* Fiber.join(tabA);
+      const tabC = yield* pressUpgrade(world);
+
+      expect(Result.isSuccess(tabB) && tabB.success.url).toBe(
+        "https://checkout.stripe.test/2"
+      );
+      expect(Result.isFailure(lateA)).toBe(true);
+      expect(tabC).toEqual(tabB);
+      expect(world.stripe.calls).toBe(2);
+    })
   );
 
 describe("server-billing-webhook model replay", () => {
@@ -356,6 +437,16 @@ describe("server-checkout model replay", () => {
         expect(world.checkouts).toHaveLength(1);
       })
     )
+  );
+
+  it.effect(
+    "a session Stripe opens after its claim lapsed never replaces the click that reclaimed the slot",
+    () => lateSession("succeeds")
+  );
+
+  it.effect(
+    "a Stripe failure after the claim lapsed never frees the slot another click reclaimed",
+    () => lateSession("fails")
   );
 
   it.effect.prop(
