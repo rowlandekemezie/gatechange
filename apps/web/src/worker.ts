@@ -27,6 +27,7 @@ import type { EdgeRoute } from "./edge-routes.js";
 import {
   analyticsOf,
   proxyIngest,
+  keepsTabVisit,
   withAnalyticsKey,
 } from "./server/analytics.js";
 import type { AnalyticsBindings } from "./server/analytics.js";
@@ -524,7 +525,8 @@ const respondTo = async (
               serveUnmatched(bindings, request, url, lifetime)
             )
       ),
-      analyticsOf(bindings)
+      analyticsOf(bindings),
+      keepsTabVisit(request)
     )
   );
 

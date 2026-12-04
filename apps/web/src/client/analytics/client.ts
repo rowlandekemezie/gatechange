@@ -11,7 +11,12 @@ import {
 } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
-import { ANALYTICS_KEY_META, INGEST_PREFIX } from "../../edge-routes.js";
+import {
+  ANALYTICS_KEY_META,
+  ANALYTICS_VISIT_META,
+  INGEST_PREFIX,
+  TAB_VISIT,
+} from "../../edge-routes.js";
 import {
   AnalyticsCall,
   AnalyticsEvent,
@@ -117,7 +122,12 @@ export const visitOf = (
 
 const encodeVisit = Schema.encodeSync(StoredVisit);
 
-const tabStorage = {
+const noStorage = {
+  read: () => null,
+  write: (_visit: StoredVisitValue) => false,
+};
+
+const sessionStorageVisit = {
   read: () => {
     try {
       return window.sessionStorage.getItem(VISIT_STORAGE_KEY);
@@ -254,6 +264,14 @@ const browserAnalytics = (campaign: Properties) =>
   Effect.gen(function* makeAnalytics() {
     // SAFETY: Global Privacy Control is a Navigator field TypeScript's DOM types do not declare yet.
     const signals = navigator as Navigator & PrivacySignals;
+
+    const tabStorage =
+      document
+        .querySelector(`meta[name="${ANALYTICS_VISIT_META}"]`)
+        ?.getAttribute("content") === TAB_VISIT
+        ? sessionStorageVisit
+        : noStorage;
+
     const freshSessionId = yield* uuidV7;
     const freshAnonymousId = yield* uuidV7;
     const fresh = { anonymousId: freshAnonymousId, sessionId: freshSessionId };

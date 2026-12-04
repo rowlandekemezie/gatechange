@@ -35,6 +35,7 @@ import { companyRouter, jobRouter, Route } from "../src/client/route.js";
 import { Message as SavedSearchesMessage } from "../src/client/saved-searches/message.js";
 import {
   analyticsOf,
+  keepsTabVisit,
   proxyIngest,
   withAnalyticsKey,
 } from "../src/server/analytics.js";
@@ -584,6 +585,39 @@ describe("ingest proxy", () => {
       expect(yield* Effect.promise(async () => await json.text())).toBe(
         '{"ok":true}'
       );
+    })
+  );
+});
+
+const visitorFrom = (cf: Readonly<Record<string, string>> | undefined) =>
+  Object.assign(new Request(ORIGIN), { cf });
+
+describe("tab visit storage by location", () => {
+  it.each([
+    [{ country: "US", regionCode: "CA" }, true],
+    [{ country: "CA", regionCode: "BC" }, true],
+    [{ country: "CA", regionCode: "QC" }, false],
+    [{ country: "CA" }, false],
+    [{ country: "GB", regionCode: "ENG" }, false],
+    [{ country: "DE", regionCode: "BE" }, false],
+    [{ country: "NG", regionCode: "LA" }, false],
+    [{}, false],
+    [undefined, false],
+  ])("allows it for %o: %s", (cf, allowed) => {
+    expect(keepsTabVisit(visitorFrom(cf))).toBe(allowed);
+  });
+
+  it.effect("adds the tab visit tag only when allowed", () =>
+    Effect.gen(function* tagVisit() {
+      const allowed = yield* withAnalyticsKey(page(), configured, true);
+      const refused = yield* withAnalyticsKey(page(), configured);
+
+      expect(yield* Effect.promise(async () => await allowed.text())).toContain(
+        '<meta name="analytics-visit" content="tab"></head>'
+      );
+      expect(
+        yield* Effect.promise(async () => await refused.text())
+      ).not.toContain("analytics-visit");
     })
   );
 });
