@@ -18,9 +18,9 @@ The board is free. The free tier has every listing, search and filters, an appli
 
 ## How it works
 
-[<img src="docs/media/how-gate-change-works.jpg" width="480" alt="How Gate Change works: a 38-second tour from company job boards to the board">](docs/media/how-gate-change-works.mp4)
+[<img src="docs/media/how-gate-change-works.jpg" width="480" alt="How Gate Change works: a 38-second tour from company job boards to the board">](https://x.com/rowlandekemezie/status/2128532165378142240)
 
-A 38-second tour of how a role gets from a company's job board to Gate Change. Click the image to play it. [docs/how-it-works.md](docs/how-it-works.md) has the details.
+A 38-second tour of how a role gets from a company's job board to Gate Change. Click the image to watch it on X. [docs/how-it-works.md](docs/how-it-works.md) has the details.
 
 ## Use it with your agent
 
