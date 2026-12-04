@@ -35,6 +35,7 @@ import { companyRouter, jobRouter, Route } from "../src/client/route.js";
 import { Message as SavedSearchesMessage } from "../src/client/saved-searches/message.js";
 import {
   analyticsOf,
+  analyticsAllowedFor,
   proxyIngest,
   withAnalyticsKey,
 } from "../src/server/analytics.js";
@@ -567,12 +568,13 @@ describe("ingest proxy", () => {
 
   it.effect("puts the project key in HTML only when configured", () =>
     Effect.gen(function* injectKey() {
-      const off = yield* withAnalyticsKey(page(), analyticsOf({}));
-      const on = yield* withAnalyticsKey(page(), configured);
+      const off = yield* withAnalyticsKey(page(), analyticsOf({}), true);
+      const on = yield* withAnalyticsKey(page(), configured, true);
 
       const json = yield* withAnalyticsKey(
         Response.json({ ok: true }),
-        configured
+        configured,
+        true
       );
 
       expect(yield* Effect.promise(async () => await off.text())).not.toContain(
@@ -586,6 +588,141 @@ describe("ingest proxy", () => {
       );
     })
   );
+});
+
+const shared = () =>
+  new Response("<html><head></head><body></body></html>", {
+    headers: {
+      "cache-control": "public, max-age=0, s-maxage=600",
+      "content-type": "text/html; charset=utf-8",
+    },
+  });
+
+const workerBindings = {
+  ASSETS: { fetch: async () => await Promise.resolve(new Response("x")) },
+  BACKEND: { fetch: async () => await Promise.resolve(new Response("x")) },
+  MCP_ANONYMOUS_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+  MCP_TOKEN_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+  PUBLIC_READ_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+  SESSION_READ_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+};
+
+const visitorFrom = (cf: Readonly<Record<string, string>> | undefined) =>
+  Object.assign(new Request(ORIGIN), { cf });
+
+describe("analytics by location", () => {
+  it.each([
+    [{ country: "US", regionCode: "CA" }, true],
+    [{ country: "CA", regionCode: "BC" }, true],
+    [{ country: "CA", regionCode: "QC" }, false],
+    [{ country: "CA" }, false],
+    [{ country: "GB", regionCode: "ENG" }, false],
+    [{ country: "DE", regionCode: "BE" }, false],
+    [{ country: "NG", regionCode: "LA" }, false],
+    [{}, false],
+    [undefined, false],
+  ])("allows it for %o: %s", (cf, allowed) => {
+    expect(analyticsAllowedFor(visitorFrom(cf))).toBe(allowed);
+  });
+
+  it("refuses a visitor whose browser sends a privacy signal", () => {
+    const location = { country: "US", regionCode: "TX" };
+
+    for (const [name, value] of [
+      ["DNT", "1"],
+      ["Sec-GPC", "1"],
+    ] as const) {
+      const request = Object.assign(
+        new Request(ORIGIN, { headers: { [name]: value } }),
+        { cf: location }
+      );
+
+      expect(analyticsAllowedFor(request)).toBe(false);
+    }
+  });
+
+  it("keeps no-store on a private page that gets the key", async () => {
+    const response = await worker.fetch(
+      Object.assign(new Request(`${ORIGIN}/account`), {
+        cf: { country: "US", regionCode: "TX" },
+      }),
+      {
+        ...workerBindings,
+        ASSETS: { fetch: async () => await Promise.resolve(shared()) },
+        POSTHOG_PROJECT_KEY: KEY,
+        POSTHOG_REGION: "eu",
+      },
+      {
+        waitUntil: (work: Promise<unknown>) => {
+          void work;
+        },
+      }
+    );
+
+    expect(await response.text()).toContain("posthog-key");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it.effect("adds no key where analytics are not allowed", () =>
+    Effect.gen(function* refused() {
+      const response = yield* withAnalyticsKey(shared(), configured, false);
+
+      expect(
+        yield* Effect.promise(async () => await response.text())
+      ).not.toContain("posthog-key");
+      expect(response.headers.get("cache-control")).toBe(
+        "public, max-age=0, s-maxage=600"
+      );
+    })
+  );
+
+  it.effect("keeps a page with the key out of shared caches", () =>
+    Effect.gen(function* tagged() {
+      const response = yield* withAnalyticsKey(shared(), configured, true);
+
+      expect(response.headers.get("cache-control")).toBe("private, max-age=0");
+    })
+  );
+
+  it("reads the location of the request the Worker serves", async () => {
+    const htmlAssets = {
+      fetch: async () => await Promise.resolve(shared()),
+    };
+
+    const serve = async (cf: Readonly<Record<string, string>>) => {
+      const response = await worker.fetch(
+        Object.assign(new Request(`${ORIGIN}/favicon.svg`), { cf }),
+        {
+          ...workerBindings,
+          ASSETS: htmlAssets,
+          POSTHOG_PROJECT_KEY: KEY,
+          POSTHOG_REGION: "eu",
+        },
+        {
+          waitUntil: (work: Promise<unknown>) => {
+            void work;
+          },
+        }
+      );
+
+      return await response.text();
+    };
+
+    expect(await serve({ country: "US", regionCode: "TX" })).toContain(
+      "posthog-key"
+    );
+    expect(await serve({ country: "DE", regionCode: "BE" })).not.toContain(
+      "posthog-key"
+    );
+  });
 });
 
 describe("worker ingest route", () => {

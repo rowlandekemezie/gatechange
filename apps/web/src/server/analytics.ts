@@ -38,6 +38,8 @@ const keyOfBody = (body: string) =>
 
 const NO_STORE = "no-store";
 
+const VISITOR_ONLY = "private, max-age=0";
+
 const refuse = (status: number) =>
   new Response(null, { headers: { "cache-control": NO_STORE }, status });
 
@@ -99,10 +101,42 @@ export const proxyIngest = (
     });
   }).pipe(Effect.catchDefect(() => Effect.succeed(refuse(502))));
 
+const VisitorLocation = Schema.Struct({
+  country: Schema.optional(Schema.String),
+  regionCode: Schema.optional(Schema.String),
+});
+
+const ANALYTICS_COUNTRIES: ReadonlySet<string> = new Set(["CA", "US"]);
+
+const DEFAULT_OFF_REGIONS: ReadonlySet<string> = new Set(["CA:QC"]);
+
+const sendsPrivacySignal = (request: Request) =>
+  request.headers.get("dnt") === "1" || request.headers.get("sec-gpc") === "1";
+
+export const analyticsAllowedFor = (request: Request) => {
+  // SAFETY: the Workers runtime adds `cf` to every incoming Request; the DOM Request type omits it.
+  const { cf } = request as Request & { readonly cf?: unknown };
+
+  return (
+    !sendsPrivacySignal(request) &&
+    Schema.decodeUnknownOption(VisitorLocation)(cf).pipe(
+      Option.exists(
+        ({ country, regionCode }) =>
+          country !== undefined &&
+          regionCode !== undefined &&
+          ANALYTICS_COUNTRIES.has(country) &&
+          !DEFAULT_OFF_REGIONS.has(`${country}:${regionCode}`)
+      )
+    )
+  );
+};
+
 export const withAnalyticsKey = (
   response: Response,
-  config: Option.Option<PostHogConfigValue>
+  config: Option.Option<PostHogConfigValue>,
+  allowed: boolean
 ) =>
+  !allowed ||
   Option.isNone(config) ||
   response.body === null ||
   !(response.headers.get("content-type") ?? "").startsWith("text/html")
@@ -121,6 +155,12 @@ export const withAnalyticsKey = (
           );
 
           tagged.headers.delete("content-length");
+          tagged.headers.delete("etag");
+          tagged.headers.delete("last-modified");
+
+          if (!(tagged.headers.get("cache-control") ?? "").includes(NO_STORE)) {
+            tagged.headers.set("cache-control", VISITOR_ONLY);
+          }
 
           return tagged;
         }),
