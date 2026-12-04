@@ -88,6 +88,7 @@ export const SESSION_IDLE_MS = 30 * 60 * 1000;
 const StoredVisit = Schema.fromJsonString(
   Schema.Struct({
     anonymousId: Schema.String,
+    identified: Schema.optionalKey(Schema.Boolean),
     seenAt: Schema.Finite,
     sessionId: Schema.String,
   })
@@ -102,9 +103,10 @@ export const visitOf = (
 ) =>
   Schema.decodeUnknownOption(StoredVisit)(stored).pipe(
     Option.match({
-      onNone: () => fresh,
+      onNone: () => ({ ...fresh, identified: false }),
       onSome: (visit) => ({
         anonymousId: visit.anonymousId,
+        identified: visit.identified === true,
         sessionId:
           now - visit.seenAt < SESSION_IDLE_MS
             ? visit.sessionId
@@ -256,7 +258,7 @@ const browserAnalytics = (campaign: Properties) =>
     const freshAnonymousId = yield* uuidV7;
     const fresh = { anonymousId: freshAnonymousId, sessionId: freshSessionId };
 
-    const { anonymousId, sessionId } = visitOf(
+    const { anonymousId, identified, sessionId } = visitOf(
       tabStorage.read(),
       yield* Clock.currentTimeMillis,
       fresh
@@ -288,6 +290,7 @@ const browserAnalytics = (campaign: Properties) =>
     const state = {
       anonymousId,
       checkingSession: true,
+      identified,
       onPage: false,
       ready: false,
       seenAt: loadedAt,
@@ -320,10 +323,49 @@ const browserAnalytics = (campaign: Properties) =>
       state.seenAt = now;
       tabStorage.write({
         anonymousId: state.anonymousId,
+        identified: state.identified,
         seenAt: now,
         sessionId: state.sessionId,
       });
     };
+
+    const startNewVisit = Effect.gen(function* drawNewIds() {
+      state.userId = Option.none();
+      state.identified = false;
+      state.anonymousId = yield* uuidV7;
+      state.sessionId = yield* uuidV7;
+      remember(yield* Clock.currentTimeMillis);
+    });
+
+    const moveHeldTo = (before: string) => {
+      queue.splice(
+        0,
+        queue.length,
+        ...queue.map((queued) =>
+          queued.distinct_id === before
+            ? {
+                ...queued,
+                distinct_id: state.anonymousId,
+                properties: {
+                  ...queued.properties,
+                  $session_id: state.sessionId,
+                },
+              }
+            : queued
+        )
+      );
+    };
+
+    const forgetIdentified = Effect.suspend(() => {
+      const before = state.anonymousId;
+
+      return Effect.andThen(
+        startNewVisit,
+        Effect.sync(() => {
+          moveHeldTo(before);
+        })
+      );
+    });
 
     const record = (event: string, properties: Properties) =>
       Effect.gen(function* recordEvent() {
@@ -383,9 +425,12 @@ const browserAnalytics = (campaign: Properties) =>
     const handle = (call: AnalyticsCallValue) =>
       AnalyticsCall.match(call, {
         Anonymous: () =>
-          Effect.sync(() => {
-            state.checkingSession = false;
-          }),
+          Effect.andThen(
+            Effect.sync(() => {
+              state.checkingSession = false;
+            }),
+            state.identified ? forgetIdentified : Effect.void
+          ),
         Identify: ({ userId }) => {
           if (state.checkingSession) {
             return Effect.sync(() => {
@@ -397,19 +442,14 @@ const browserAnalytics = (campaign: Properties) =>
             ? Effect.void
             : Effect.sync(() => {
                 state.userId = Option.some(userId);
+                state.identified = true;
               }).pipe(
                 Effect.andThen(
                   record("$identify", { $anon_distinct_id: state.anonymousId })
                 )
               );
         },
-        Reset: () =>
-          Effect.gen(function* startNewVisit() {
-            state.userId = Option.none();
-            state.anonymousId = yield* uuidV7;
-            state.sessionId = yield* uuidV7;
-            remember(yield* Clock.currentTimeMillis);
-          }),
+        Reset: () => Effect.andThen(leave, startNewVisit),
         Track: ({ event }) =>
           Effect.andThen(
             Effect.sync(() => {

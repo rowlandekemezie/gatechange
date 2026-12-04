@@ -448,13 +448,18 @@ describe("analytics visit", () => {
 
     expect(visitOf(stored, 29 * 60 * 1000, fresh)).toStrictEqual({
       anonymousId: "anon",
+      identified: false,
       sessionId: "old",
     });
     expect(visitOf(stored, 30 * 60 * 1000, fresh)).toStrictEqual({
       anonymousId: "anon",
+      identified: false,
       sessionId: "new",
     });
-    expect(visitOf("not json", 0, fresh)).toStrictEqual(fresh);
+    expect(visitOf("not json", 0, fresh)).toStrictEqual({
+      ...fresh,
+      identified: false,
+    });
   });
 
   it.effect("starts a new session in an open tab after 30 idle minutes", () =>
@@ -502,6 +507,99 @@ describe("analytics visit", () => {
         signedIn?.properties.$session_id
       );
     })
+  );
+
+  it.effect("drops an identified id when the tab reloads signed out", () =>
+    Effect.gen(function* signedOutElsewhere() {
+      const tab = new Map<string, string>();
+      const signIn = postings();
+      let browser = stubBrowser(undefined, tab);
+
+      yield* withAnalytics(signIn.fetch, (send) =>
+        Effect.gen(function* visit() {
+          yield* send([AnalyticsCall.Anonymous(), pageView]);
+          browser.becomeIdle();
+          yield* send([AnalyticsCall.Identify({ userId: ada })]);
+          yield* settled;
+        })
+      );
+
+      const [anonymousView] = signIn.events();
+      const reload = postings();
+
+      browser = stubBrowser(undefined, tab);
+      yield* withAnalytics(reload.fetch, (send) =>
+        Effect.gen(function* visit() {
+          yield* send([pageView]);
+          yield* send([AnalyticsCall.Anonymous()]);
+          browser.becomeIdle();
+          yield* settled;
+        })
+      );
+
+      const [view, ...rest] = reload.events();
+
+      expect(rest).toStrictEqual([]);
+      expect(view?.distinct_id).not.toBe(anonymousView?.distinct_id);
+      expect(view?.properties.$session_id).not.toBe(
+        anonymousView?.properties.$session_id
+      );
+    })
+  );
+
+  it.effect(
+    "closes the page under the old visit when the visitor signs out",
+    () =>
+      Effect.gen(function* signOutThenLeave() {
+        const browser = stubBrowser();
+        const wire = postings();
+
+        yield* withAnalytics(wire.fetch, (send) =>
+          Effect.gen(function* visit() {
+            yield* send([AnalyticsCall.Anonymous(), pageView]);
+            browser.becomeIdle();
+            yield* send([AnalyticsCall.Reset()]);
+            browser.hide();
+            yield* settled;
+          })
+        );
+
+        const [view, leave, ...rest] = wire.events();
+
+        expect(rest).toStrictEqual([]);
+        expect(leave?.event).toBe("$pageleave");
+        expect(leave?.distinct_id).toBe(view?.distinct_id);
+        expect(leave?.properties.$session_id).toBe(
+          view?.properties.$session_id
+        );
+      })
+  );
+
+  it.effect(
+    "starts the page leave request before the hide handler returns",
+    () =>
+      Effect.gen(function* synchronous() {
+        const browser = stubBrowser();
+        const calls: string[] = [];
+
+        const fetch = async (url: URL | RequestInfo) => {
+          calls.push(pathOf(url));
+
+          return await Promise.resolve(new Response("{}"));
+        };
+
+        yield* withAnalytics(fetch, (send) =>
+          Effect.gen(function* visit() {
+            yield* send([AnalyticsCall.Anonymous(), pageView]);
+            browser.becomeIdle();
+            yield* settled;
+            calls.length = 0;
+            browser.hide();
+
+            expect(calls).toStrictEqual(["/ingest/batch/"]);
+          })
+        );
+      })
   );
 
   it.effect("sends one page leave when the tab hides after a page view", () =>
