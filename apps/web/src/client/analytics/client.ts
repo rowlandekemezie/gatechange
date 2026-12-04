@@ -81,6 +81,99 @@ const uuidV7 = Effect.zipWith(
   uuidV7Of
 );
 
+const VISIT_STORAGE_KEY = "gatechange:analytics-visit";
+
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+
+const StoredVisit = Schema.fromJsonString(
+  Schema.Struct({
+    anonymousId: Schema.String,
+    seenAt: Schema.Finite,
+    sessionId: Schema.String,
+  })
+);
+
+export type StoredVisitValue = typeof StoredVisit.Type;
+
+export const visitOf = (
+  stored: string | null,
+  now: number,
+  fresh: { readonly anonymousId: string; readonly sessionId: string }
+) =>
+  Schema.decodeUnknownOption(StoredVisit)(stored).pipe(
+    Option.match({
+      onNone: () => fresh,
+      onSome: (visit) => ({
+        anonymousId: visit.anonymousId,
+        sessionId:
+          now - visit.seenAt < SESSION_IDLE_MS
+            ? visit.sessionId
+            : fresh.sessionId,
+      }),
+    })
+  );
+
+const encodeVisit = Schema.encodeSync(StoredVisit);
+
+const tabStorage = {
+  read: () => {
+    try {
+      return window.sessionStorage.getItem(VISIT_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  },
+  write: (visit: StoredVisitValue) => {
+    try {
+      window.sessionStorage.setItem(VISIT_STORAGE_KEY, encodeVisit(visit));
+
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
+
+const MOBILE_OS = /Android|iPhone|iPod|Windows Phone/u;
+
+const TABLET = /iPad|Tablet|Android(?!.*Mobile)/u;
+
+const BROWSERS = [
+  [/Edg\//u, "Microsoft Edge"],
+  [/OPR\/|Opera/u, "Opera"],
+  [/Firefox\/|FxiOS/u, "Firefox"],
+  [/Chrome\/|CriOS/u, "Chrome"],
+  [/Safari\//u, "Safari"],
+] as const;
+
+const SYSTEMS = [
+  [/iPhone|iPad|iPod/u, "iOS"],
+  [/Android/u, "Android"],
+  [/Windows/u, "Windows"],
+  [/Mac OS X|Macintosh/u, "Mac OS X"],
+  [/CrOS/u, "Chrome OS"],
+  [/Linux/u, "Linux"],
+] as const;
+
+const nameOf = (
+  userAgent: string,
+  table: readonly (readonly [RegExp, string])[]
+) => table.find(([pattern]) => pattern.test(userAgent))?.[1] ?? "Other";
+
+const deviceTypeOf = (userAgent: string) => {
+  if (TABLET.test(userAgent)) {
+    return "Tablet";
+  }
+
+  return MOBILE_OS.test(userAgent) ? "Mobile" : "Desktop";
+};
+
+export const deviceOf = (userAgent: string): Properties => ({
+  $browser: nameOf(userAgent, BROWSERS),
+  $device_type: deviceTypeOf(userAgent),
+  $os: nameOf(userAgent, SYSTEMS),
+});
+
 const SEEDED_RENDERER_ID_TAIL = "-772e-84d9-91a3b005d5fc";
 
 const LOCAL_STAGE_HOSTNAME = "localhost";
@@ -147,8 +240,15 @@ const browserAnalytics = (campaign: Properties) =>
   Effect.gen(function* makeAnalytics() {
     // SAFETY: Global Privacy Control is a Navigator field TypeScript's DOM types do not declare yet.
     const signals = navigator as Navigator & PrivacySignals;
-    const sessionId = yield* uuidV7;
-    const anonymousId = yield* uuidV7;
+    const freshSessionId = yield* uuidV7;
+    const freshAnonymousId = yield* uuidV7;
+    const fresh = { anonymousId: freshAnonymousId, sessionId: freshSessionId };
+
+    const { anonymousId, sessionId } = visitOf(
+      tabStorage.read(),
+      yield* Clock.currentTimeMillis,
+      fresh
+    );
 
     const key = analyticsKeyOf(
       document
@@ -170,11 +270,14 @@ const browserAnalytics = (campaign: Properties) =>
     const client = yield* HttpClient.HttpClient;
     const run = Effect.runForkWith(yield* Effect.context());
     const referrer = referrerOf(document.referrer);
+    const device = deviceOf(signals.userAgent);
 
     const state = {
       anonymousId,
       checkingSession: true,
+      onPage: false,
       ready: false,
+      sessionId,
       userId: Option.none<string>(),
     };
 
@@ -199,19 +302,26 @@ const browserAnalytics = (campaign: Properties) =>
       Effect.gen(function* recordEvent() {
         const now = yield* Clock.currentTimeMillis;
 
+        tabStorage.write({
+          anonymousId: state.anonymousId,
+          seenAt: now,
+          sessionId: state.sessionId,
+        });
+
         queue.push({
           distinct_id: Option.getOrElse(state.userId, () => state.anonymousId),
           event,
           properties: {
             ...campaign,
             ...referrer,
+            ...device,
             $current_url: `${location.origin}${location.pathname}`,
             $geoip_disable: true,
             $host: location.host,
             $lib: "jobs-web",
             $pathname: location.pathname,
             $process_person_profile: Option.isSome(state.userId),
-            $session_id: sessionId,
+            $session_id: state.sessionId,
             ...properties,
           },
           timestamp: DateTime.formatIso(DateTime.makeUnsafe(now)),
@@ -232,6 +342,16 @@ const browserAnalytics = (campaign: Properties) =>
         }))
       );
     };
+
+    const leave = Effect.suspend(() => {
+      if (!state.onPage) {
+        return Effect.void;
+      }
+
+      state.onPage = false;
+
+      return record("$pageleave", {});
+    });
 
     const handle = (call: AnalyticsCallValue) =>
       AnalyticsCall.match(call, {
@@ -266,7 +386,12 @@ const browserAnalytics = (campaign: Properties) =>
             )
           ),
         Track: ({ event }) =>
-          record(eventNames[event._tag], propertiesOf(event)),
+          Effect.andThen(
+            Effect.sync(() => {
+              state.onPage ||= Schema.is(AnalyticsEvent.PageViewed)(event);
+            }),
+            record(eventNames[event._tag], propertiesOf(event))
+          ),
       });
 
     const track = (calls: readonly AnalyticsCallValue[]) =>
@@ -317,7 +442,7 @@ const browserAnalytics = (campaign: Properties) =>
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
         state.checkingSession = false;
-        start();
+        run(Effect.andThen(leave, Effect.sync(start)));
       }
     });
 

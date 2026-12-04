@@ -7,7 +7,11 @@ import { Effect, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 
 import { AuthClient } from "../src/client/account/auth-client.js";
-import { Analytics } from "../src/client/analytics/client.js";
+import {
+  Analytics,
+  deviceOf,
+  visitOf,
+} from "../src/client/analytics/client.js";
 import {
   AnalyticsCall,
   AnalyticsEvent,
@@ -35,7 +39,10 @@ const decodeBatch = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ batch: Schema.Array(SentEvent) }))
 );
 
-const stubBrowser = (address = "https://jobs.example") => {
+const stubBrowser = (
+  address = "https://jobs.example",
+  tab = new Map<string, string>()
+) => {
   const idle: (() => void)[] = [];
   const pageListeners = new Map<string, () => void>();
 
@@ -71,6 +78,12 @@ const stubBrowser = (address = "https://jobs.example") => {
     addEventListener: vi.fn(),
     requestIdleCallback: (task: () => void) => {
       idle.push(task);
+    },
+    sessionStorage: {
+      getItem: (key: string) => tab.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        tab.set(key, value);
+      },
     },
   });
 
@@ -261,6 +274,7 @@ describe("analytics identity", () => {
 
           expect(wire.events().map(({ event }) => event)).toStrictEqual([
             "$pageview",
+            "$pageleave",
           ]);
 
           yield* send([AnalyticsCall.Identify({ userId: ada })]);
@@ -268,7 +282,7 @@ describe("analytics identity", () => {
         })
       );
 
-      const [view, identify] = wire.events();
+      const [view, , identify] = wire.events();
 
       expect(identify?.event).toBe("$identify");
       expect(identify?.distinct_id).toBe(ada);
@@ -384,4 +398,95 @@ describe("analytics for automated renderers", () => {
       expect(view?.distinct_id.endsWith("-772e-84d9-91a3b005d5fd")).toBe(true);
     })
   );
+});
+
+const IPHONE =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+const MAC_CHROME =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
+const ANDROID_TABLET =
+  "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
+describe("analytics visit", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.effect("keeps one visit across reloads in the same tab", () =>
+    Effect.gen(function* reloads() {
+      const tab = new Map<string, string>();
+      const [first] = yield* anonymousVisit(stubBrowser(undefined, tab));
+      const [second] = yield* anonymousVisit(stubBrowser(undefined, tab));
+      const [otherTab] = yield* anonymousVisit(stubBrowser());
+
+      expect(second?.distinct_id).toBe(first?.distinct_id);
+      expect(second?.properties.$session_id).toBe(
+        first?.properties.$session_id
+      );
+      expect(otherTab?.distinct_id).not.toBe(first?.distinct_id);
+    })
+  );
+
+  it("starts a new session after 30 idle minutes, same visitor", () => {
+    const stored = JSON.stringify({
+      anonymousId: "anon",
+      seenAt: 0,
+      sessionId: "old",
+    });
+
+    const fresh = { anonymousId: "new-anon", sessionId: "new" };
+
+    expect(visitOf(stored, 29 * 60 * 1000, fresh)).toStrictEqual({
+      anonymousId: "anon",
+      sessionId: "old",
+    });
+    expect(visitOf(stored, 30 * 60 * 1000, fresh)).toStrictEqual({
+      anonymousId: "anon",
+      sessionId: "new",
+    });
+    expect(visitOf("not json", 0, fresh)).toStrictEqual(fresh);
+  });
+
+  it.effect("sends one page leave when the tab hides after a page view", () =>
+    Effect.gen(function* leaves() {
+      const browser = stubBrowser();
+      const wire = postings();
+
+      yield* withAnalytics(wire.fetch, (send) =>
+        Effect.gen(function* visit() {
+          yield* send([AnalyticsCall.Anonymous(), pageView]);
+          browser.becomeIdle();
+          yield* settled;
+          browser.hide();
+          browser.hide();
+          yield* settled;
+        })
+      );
+
+      const [view, leave, ...rest] = wire.events();
+
+      expect(rest).toStrictEqual([]);
+      expect(leave?.event).toBe("$pageleave");
+      expect(leave?.properties.$session_id).toBe(view?.properties.$session_id);
+    })
+  );
+
+  it("names the device, browser and system from the user agent", () => {
+    expect(deviceOf(IPHONE)).toStrictEqual({
+      $browser: "Safari",
+      $device_type: "Mobile",
+      $os: "iOS",
+    });
+    expect(deviceOf(MAC_CHROME)).toStrictEqual({
+      $browser: "Chrome",
+      $device_type: "Desktop",
+      $os: "Mac OS X",
+    });
+    expect(deviceOf(ANDROID_TABLET)).toMatchObject({
+      $device_type: "Tablet",
+      $os: "Android",
+    });
+  });
 });
