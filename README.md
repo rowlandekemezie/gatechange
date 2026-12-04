@@ -16,6 +16,12 @@
 
 The board is free. The free tier has every listing, search and filters, an application tracker, and a weekly email digest for each saved search. Pro costs $7.99 a month, and the first month costs $4.99. It adds instant email alerts, salary and seniority filters, company intel, and agent tokens. Pro never hides a listing. Every listing is public.
 
+## How it works
+
+[<img src="docs/media/how-gate-change-works.jpg" width="480" alt="How Gate Change works: a 38-second tour from company job boards to the board">](docs/media/how-gate-change-works.mp4)
+
+A 38-second tour of how a role gets from a company's job board to Gate Change. Click the image to play it. [docs/how-it-works.md](docs/how-it-works.md) has the details.
+
 ## Use it with your agent
 
 ```sh
