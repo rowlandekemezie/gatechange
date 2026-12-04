@@ -506,8 +506,15 @@ const browserAnalytics = (campaign: Properties) =>
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") {
+        const mayBeSignedOut = state.checkingSession && state.identified;
+
         state.checkingSession = false;
-        run(Effect.andThen(leave, Effect.sync(start)));
+        run(
+          Effect.andThen(
+            mayBeSignedOut ? forgetIdentified : Effect.void,
+            Effect.andThen(leave, Effect.sync(start))
+          )
+        );
       }
     });
 

@@ -547,6 +547,47 @@ describe("analytics visit", () => {
     })
   );
 
+  it.effect("drops an identified id when the tab hides before the check", () =>
+    Effect.gen(function* hiddenEarly() {
+      const tab = new Map<string, string>();
+      const signIn = postings();
+      let browser = stubBrowser(undefined, tab);
+
+      yield* withAnalytics(signIn.fetch, (send) =>
+        Effect.gen(function* visit() {
+          yield* send([AnalyticsCall.Anonymous(), pageView]);
+          browser.becomeIdle();
+          yield* send([AnalyticsCall.Identify({ userId: ada })]);
+          yield* settled;
+        })
+      );
+
+      const [anonymousView] = signIn.events();
+      const reload = postings();
+
+      browser = stubBrowser(undefined, tab);
+      yield* withAnalytics(reload.fetch, (send) =>
+        Effect.gen(function* visit() {
+          yield* send([pageView]);
+          browser.hide();
+          yield* settled;
+        })
+      );
+
+      const sent = reload.events();
+
+      expect(sent.map(({ event }) => event)).toStrictEqual([
+        "$pageview",
+        "$pageleave",
+      ]);
+      expect(
+        sent.some(
+          ({ distinct_id }) => distinct_id === anonymousView?.distinct_id
+        )
+      ).toBe(false);
+    })
+  );
+
   it.effect(
     "closes the page under the old visit when the visitor signs out",
     () =>
