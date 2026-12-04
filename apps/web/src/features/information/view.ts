@@ -63,7 +63,7 @@ const pages = {
       {
         heading: "Product analytics",
         paragraphs: [
-          "The board collects product analytics with PostHog, such as page views, searches, filter changes and clicks on Apply, to learn which features help. Analytics set no cookie. A random visit identifier is kept in your browser's session storage for that tab only, so a reload stays one visit; it is deleted when you close the tab, and a new tab gets a new identifier. Events also carry the device type, browser and operating system, read from your browser's user agent.",
+          "The board collects product analytics with PostHog, such as page views, searches, filter changes and clicks on Apply, to learn which features help. Analytics set no cookie. Two random identifiers, one for the visitor and one for the session, and the time of the last event are kept in your browser's session storage for that tab, so a reload stays one visit. Session storage lasts as long as the tab does, so a tab you open fresh gets new identifiers, and signing out starts new ones. Events also carry the device type, browser and operating system, read from your browser's user agent.",
           "There are no session recordings and no capture of what you type; a search is counted by its length, not its text. When you are signed in, events carry your internal account identifier, never your email address. Events pass through this site, so your network address is not sent to PostHog. Browsers that send Do Not Track or Global Privacy Control are not tracked.",
         ],
       },

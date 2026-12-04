@@ -83,7 +83,7 @@ const uuidV7 = Effect.zipWith(
 
 const VISIT_STORAGE_KEY = "gatechange:analytics-visit";
 
-const SESSION_IDLE_MS = 30 * 60 * 1000;
+export const SESSION_IDLE_MS = 30 * 60 * 1000;
 
 const StoredVisit = Schema.fromJsonString(
   Schema.Struct({
@@ -139,7 +139,7 @@ const MOBILE_OS = /Android|iPhone|iPod|Windows Phone/u;
 const TABLET = /iPad|Tablet|Android(?!.*Mobile)/u;
 
 const BROWSERS = [
-  [/Edg\//u, "Microsoft Edge"],
+  [/Edg\/|EdgA\/|EdgiOS\//u, "Microsoft Edge"],
   [/OPR\/|Opera/u, "Opera"],
   [/Firefox\/|FxiOS/u, "Firefox"],
   [/Chrome\/|CriOS/u, "Chrome"],
@@ -160,19 +160,31 @@ const nameOf = (
   table: readonly (readonly [RegExp, string])[]
 ) => table.find(([pattern]) => pattern.test(userAgent))?.[1] ?? "Other";
 
-const deviceTypeOf = (userAgent: string) => {
-  if (TABLET.test(userAgent)) {
+const DESKTOP_MAC = /Macintosh/u;
+
+const deviceTypeOf = (userAgent: string, touchPoints: number) => {
+  if (
+    TABLET.test(userAgent) ||
+    (DESKTOP_MAC.test(userAgent) && touchPoints > 1)
+  ) {
     return "Tablet";
   }
 
   return MOBILE_OS.test(userAgent) ? "Mobile" : "Desktop";
 };
 
-export const deviceOf = (userAgent: string): Properties => ({
-  $browser: nameOf(userAgent, BROWSERS),
-  $device_type: deviceTypeOf(userAgent),
-  $os: nameOf(userAgent, SYSTEMS),
-});
+export const deviceOf = (userAgent: string, touchPoints = 0): Properties => {
+  const type = deviceTypeOf(userAgent, touchPoints);
+
+  return {
+    $browser: nameOf(userAgent, BROWSERS),
+    $device_type: type,
+    $os:
+      type === "Tablet" && DESKTOP_MAC.test(userAgent)
+        ? "iOS"
+        : nameOf(userAgent, SYSTEMS),
+  };
+};
 
 const SEEDED_RENDERER_ID_TAIL = "-772e-84d9-91a3b005d5fc";
 
@@ -270,13 +282,15 @@ const browserAnalytics = (campaign: Properties) =>
     const client = yield* HttpClient.HttpClient;
     const run = Effect.runForkWith(yield* Effect.context());
     const referrer = referrerOf(document.referrer);
-    const device = deviceOf(signals.userAgent);
+    const device = deviceOf(signals.userAgent, signals.maxTouchPoints);
+    const loadedAt = yield* Clock.currentTimeMillis;
 
     const state = {
       anonymousId,
       checkingSession: true,
       onPage: false,
       ready: false,
+      seenAt: loadedAt,
       sessionId,
       userId: Option.none<string>(),
     };
@@ -294,19 +308,32 @@ const browserAnalytics = (campaign: Properties) =>
                 })
               )
             )
-            .pipe(Effect.ignore, Effect.forkDetach, Effect.asVoid)
+            .pipe(
+              Effect.ignore,
+              Effect.forkDetach({ startImmediately: true }),
+              Effect.asVoid
+            )
         : Effect.void
     );
+
+    const remember = (now: number) => {
+      state.seenAt = now;
+      tabStorage.write({
+        anonymousId: state.anonymousId,
+        seenAt: now,
+        sessionId: state.sessionId,
+      });
+    };
 
     const record = (event: string, properties: Properties) =>
       Effect.gen(function* recordEvent() {
         const now = yield* Clock.currentTimeMillis;
 
-        tabStorage.write({
-          anonymousId: state.anonymousId,
-          seenAt: now,
-          sessionId: state.sessionId,
-        });
+        if (now - state.seenAt >= SESSION_IDLE_MS) {
+          state.sessionId = yield* uuidV7;
+        }
+
+        remember(now);
 
         queue.push({
           distinct_id: Option.getOrElse(state.userId, () => state.anonymousId),
@@ -377,14 +404,12 @@ const browserAnalytics = (campaign: Properties) =>
               );
         },
         Reset: () =>
-          uuidV7.pipe(
-            Effect.flatMap((freshId) =>
-              Effect.sync(() => {
-                state.userId = Option.none();
-                state.anonymousId = freshId;
-              })
-            )
-          ),
+          Effect.gen(function* startNewVisit() {
+            state.userId = Option.none();
+            state.anonymousId = yield* uuidV7;
+            state.sessionId = yield* uuidV7;
+            remember(yield* Clock.currentTimeMillis);
+          }),
         Track: ({ event }) =>
           Effect.andThen(
             Effect.sync(() => {

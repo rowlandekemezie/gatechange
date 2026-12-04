@@ -5,11 +5,13 @@ import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import { AccountId } from "@rat-stack/core/contracts";
 import { Effect, Layer, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import { AuthClient } from "../src/client/account/auth-client.js";
 import {
   Analytics,
   deviceOf,
+  SESSION_IDLE_MS,
   visitOf,
 } from "../src/client/analytics/client.js";
 import {
@@ -406,6 +408,12 @@ const IPHONE =
 const MAC_CHROME =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
+const MAC_SAFARI =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+
+const ANDROID_EDGE =
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36 EdgA/141.0.0.0";
+
 const ANDROID_TABLET =
   "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
 
@@ -449,6 +457,53 @@ describe("analytics visit", () => {
     expect(visitOf("not json", 0, fresh)).toStrictEqual(fresh);
   });
 
+  it.effect("starts a new session in an open tab after 30 idle minutes", () =>
+    Effect.gen(function* idle() {
+      const browser = stubBrowser();
+      const wire = postings();
+
+      yield* withAnalytics(wire.fetch, (send) =>
+        Effect.gen(function* visit() {
+          yield* send([AnalyticsCall.Anonymous(), pageView]);
+          browser.becomeIdle();
+          yield* TestClock.adjust(SESSION_IDLE_MS - 1);
+          yield* send([pageView]);
+          yield* TestClock.adjust(SESSION_IDLE_MS);
+          yield* send([pageView]);
+          yield* settled;
+        })
+      );
+
+      const [first, active, afterIdle] = wire.events();
+
+      expect(active?.properties.$session_id).toBe(
+        first?.properties.$session_id
+      );
+      expect(afterIdle?.properties.$session_id).not.toBe(
+        first?.properties.$session_id
+      );
+      expect(afterIdle?.distinct_id).toBe(first?.distinct_id);
+    })
+  );
+
+  it.effect("starts a new visit in storage when the visitor signs out", () =>
+    Effect.gen(function* signOut() {
+      const tab = new Map<string, string>();
+      const [signedIn] = yield* anonymousVisit(stubBrowser(undefined, tab));
+      const wire = postings();
+
+      stubBrowser(undefined, tab);
+      yield* withAnalytics(wire.fetch, (send) => send([AnalyticsCall.Reset()]));
+
+      const [afterReload] = yield* anonymousVisit(stubBrowser(undefined, tab));
+
+      expect(afterReload?.distinct_id).not.toBe(signedIn?.distinct_id);
+      expect(afterReload?.properties.$session_id).not.toBe(
+        signedIn?.properties.$session_id
+      );
+    })
+  );
+
   it.effect("sends one page leave when the tab hides after a page view", () =>
     Effect.gen(function* leaves() {
       const browser = stubBrowser();
@@ -487,6 +542,16 @@ describe("analytics visit", () => {
     expect(deviceOf(ANDROID_TABLET)).toMatchObject({
       $device_type: "Tablet",
       $os: "Android",
+    });
+    expect(deviceOf(MAC_SAFARI, 5)).toStrictEqual({
+      $browser: "Safari",
+      $device_type: "Tablet",
+      $os: "iOS",
+    });
+    expect(deviceOf(MAC_SAFARI)).toMatchObject({ $device_type: "Desktop" });
+    expect(deviceOf(ANDROID_EDGE)).toMatchObject({
+      $browser: "Microsoft Edge",
+      $device_type: "Mobile",
     });
   });
 });
