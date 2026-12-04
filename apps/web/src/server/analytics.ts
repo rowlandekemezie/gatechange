@@ -110,17 +110,23 @@ const ANALYTICS_COUNTRIES: ReadonlySet<string> = new Set(["CA", "US"]);
 
 const DEFAULT_OFF_REGIONS: ReadonlySet<string> = new Set(["CA:QC"]);
 
+const sendsPrivacySignal = (request: Request) =>
+  request.headers.get("dnt") === "1" || request.headers.get("sec-gpc") === "1";
+
 export const analyticsAllowedFor = (request: Request) => {
   // SAFETY: the Workers runtime adds `cf` to every incoming Request; the DOM Request type omits it.
   const { cf } = request as Request & { readonly cf?: unknown };
 
-  return Schema.decodeUnknownOption(VisitorLocation)(cf).pipe(
-    Option.exists(
-      ({ country, regionCode }) =>
-        country !== undefined &&
-        regionCode !== undefined &&
-        ANALYTICS_COUNTRIES.has(country) &&
-        !DEFAULT_OFF_REGIONS.has(`${country}:${regionCode}`)
+  return (
+    !sendsPrivacySignal(request) &&
+    Schema.decodeUnknownOption(VisitorLocation)(cf).pipe(
+      Option.exists(
+        ({ country, regionCode }) =>
+          country !== undefined &&
+          regionCode !== undefined &&
+          ANALYTICS_COUNTRIES.has(country) &&
+          !DEFAULT_OFF_REGIONS.has(`${country}:${regionCode}`)
+      )
     )
   );
 };
@@ -149,7 +155,10 @@ export const withAnalyticsKey = (
           );
 
           tagged.headers.delete("content-length");
-          tagged.headers.set("cache-control", VISITOR_ONLY);
+
+          if (!(tagged.headers.get("cache-control") ?? "").includes(NO_STORE)) {
+            tagged.headers.set("cache-control", VISITOR_ONLY);
+          }
 
           return tagged;
         }),

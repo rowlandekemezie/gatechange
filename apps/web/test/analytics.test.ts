@@ -633,6 +633,44 @@ describe("analytics by location", () => {
     expect(analyticsAllowedFor(visitorFrom(cf))).toBe(allowed);
   });
 
+  it("refuses a visitor whose browser sends a privacy signal", () => {
+    const location = { country: "US", regionCode: "TX" };
+
+    for (const [name, value] of [
+      ["DNT", "1"],
+      ["Sec-GPC", "1"],
+    ] as const) {
+      const request = Object.assign(
+        new Request(ORIGIN, { headers: { [name]: value } }),
+        { cf: location }
+      );
+
+      expect(analyticsAllowedFor(request)).toBe(false);
+    }
+  });
+
+  it("keeps no-store on a private page that gets the key", async () => {
+    const response = await worker.fetch(
+      Object.assign(new Request(`${ORIGIN}/account`), {
+        cf: { country: "US", regionCode: "TX" },
+      }),
+      {
+        ...workerBindings,
+        ASSETS: { fetch: async () => await Promise.resolve(shared()) },
+        POSTHOG_PROJECT_KEY: KEY,
+        POSTHOG_REGION: "eu",
+      },
+      {
+        waitUntil: (work: Promise<unknown>) => {
+          void work;
+        },
+      }
+    );
+
+    expect(await response.text()).toContain("posthog-key");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
   it.effect("adds no key where analytics are not allowed", () =>
     Effect.gen(function* refused() {
       const response = yield* withAnalyticsKey(shared(), configured, false);
