@@ -10,10 +10,6 @@ export const INGEST_PREFIX = "/ingest";
 
 export const ANALYTICS_KEY_META = "posthog-key";
 
-export const ANALYTICS_VISIT_META = "analytics-visit";
-
-export const TAB_VISIT = "tab";
-
 const UNSUBSCRIBE_PATH = "/unsubscribe";
 
 const STRIPE_WEBHOOK_PATH = "/webhooks/stripe";

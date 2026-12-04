@@ -35,7 +35,7 @@ import { companyRouter, jobRouter, Route } from "../src/client/route.js";
 import { Message as SavedSearchesMessage } from "../src/client/saved-searches/message.js";
 import {
   analyticsOf,
-  keepsTabVisit,
+  analyticsAllowedFor,
   proxyIngest,
   withAnalyticsKey,
 } from "../src/server/analytics.js";
@@ -568,12 +568,13 @@ describe("ingest proxy", () => {
 
   it.effect("puts the project key in HTML only when configured", () =>
     Effect.gen(function* injectKey() {
-      const off = yield* withAnalyticsKey(page(), analyticsOf({}));
-      const on = yield* withAnalyticsKey(page(), configured);
+      const off = yield* withAnalyticsKey(page(), analyticsOf({}), true);
+      const on = yield* withAnalyticsKey(page(), configured, true);
 
       const json = yield* withAnalyticsKey(
         Response.json({ ok: true }),
-        configured
+        configured,
+        true
       );
 
       expect(yield* Effect.promise(async () => await off.text())).not.toContain(
@@ -589,10 +590,35 @@ describe("ingest proxy", () => {
   );
 });
 
+const shared = () =>
+  new Response("<html><head></head><body></body></html>", {
+    headers: {
+      "cache-control": "public, max-age=0, s-maxage=600",
+      "content-type": "text/html; charset=utf-8",
+    },
+  });
+
+const workerBindings = {
+  ASSETS: { fetch: async () => await Promise.resolve(new Response("x")) },
+  BACKEND: { fetch: async () => await Promise.resolve(new Response("x")) },
+  MCP_ANONYMOUS_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+  MCP_TOKEN_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+  PUBLIC_READ_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+  SESSION_READ_LIMIT: {
+    limit: async () => await Promise.resolve({ success: true }),
+  },
+};
+
 const visitorFrom = (cf: Readonly<Record<string, string>> | undefined) =>
   Object.assign(new Request(ORIGIN), { cf });
 
-describe("tab visit storage by location", () => {
+describe("analytics by location", () => {
   it.each([
     [{ country: "US", regionCode: "CA" }, true],
     [{ country: "CA", regionCode: "BC" }, true],
@@ -604,22 +630,61 @@ describe("tab visit storage by location", () => {
     [{}, false],
     [undefined, false],
   ])("allows it for %o: %s", (cf, allowed) => {
-    expect(keepsTabVisit(visitorFrom(cf))).toBe(allowed);
+    expect(analyticsAllowedFor(visitorFrom(cf))).toBe(allowed);
   });
 
-  it.effect("adds the tab visit tag only when allowed", () =>
-    Effect.gen(function* tagVisit() {
-      const allowed = yield* withAnalyticsKey(page(), configured, true);
-      const refused = yield* withAnalyticsKey(page(), configured);
+  it.effect("adds no key where analytics are not allowed", () =>
+    Effect.gen(function* refused() {
+      const response = yield* withAnalyticsKey(shared(), configured, false);
 
-      expect(yield* Effect.promise(async () => await allowed.text())).toContain(
-        '<meta name="analytics-visit" content="tab"></head>'
-      );
       expect(
-        yield* Effect.promise(async () => await refused.text())
-      ).not.toContain("analytics-visit");
+        yield* Effect.promise(async () => await response.text())
+      ).not.toContain("posthog-key");
+      expect(response.headers.get("cache-control")).toBe(
+        "public, max-age=0, s-maxage=600"
+      );
     })
   );
+
+  it.effect("keeps a page with the key out of shared caches", () =>
+    Effect.gen(function* tagged() {
+      const response = yield* withAnalyticsKey(shared(), configured, true);
+
+      expect(response.headers.get("cache-control")).toBe("private, max-age=0");
+    })
+  );
+
+  it("reads the location of the request the Worker serves", async () => {
+    const htmlAssets = {
+      fetch: async () => await Promise.resolve(shared()),
+    };
+
+    const serve = async (cf: Readonly<Record<string, string>>) => {
+      const response = await worker.fetch(
+        Object.assign(new Request(`${ORIGIN}/favicon.svg`), { cf }),
+        {
+          ...workerBindings,
+          ASSETS: htmlAssets,
+          POSTHOG_PROJECT_KEY: KEY,
+          POSTHOG_REGION: "eu",
+        },
+        {
+          waitUntil: (work: Promise<unknown>) => {
+            void work;
+          },
+        }
+      );
+
+      return await response.text();
+    };
+
+    expect(await serve({ country: "US", regionCode: "TX" })).toContain(
+      "posthog-key"
+    );
+    expect(await serve({ country: "DE", regionCode: "BE" })).not.toContain(
+      "posthog-key"
+    );
+  });
 });
 
 describe("worker ingest route", () => {

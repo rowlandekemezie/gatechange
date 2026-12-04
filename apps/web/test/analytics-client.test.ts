@@ -43,8 +43,7 @@ const decodeBatch = Schema.decodeUnknownSync(
 
 const stubBrowser = (
   address = "https://jobs.example",
-  tab = new Map<string, string>(),
-  tabVisit = true
+  tab = new Map<string, string>()
 ) => {
   const idle: (() => void)[] = [];
   const pageListeners = new Map<string, () => void>();
@@ -53,15 +52,8 @@ const stubBrowser = (
     addEventListener: (name: string, listener: () => void) => {
       pageListeners.set(name, listener);
     },
-    querySelector: (selector: string) => {
-      if (selector.includes("posthog-key")) {
-        return { getAttribute: () => KEY };
-      }
-
-      return selector.includes("analytics-visit") && tabVisit
-        ? { getAttribute: () => "tab" }
-        : null;
-    },
+    querySelector: (selector: string) =>
+      selector.startsWith("meta") ? { getAttribute: () => KEY } : null,
     referrer: "",
     visibilityState: "visible",
   };
@@ -442,21 +434,6 @@ describe("analytics visit", () => {
         first?.properties.$session_id
       );
       expect(otherTab?.distinct_id).not.toBe(first?.distinct_id);
-    })
-  );
-
-  it.effect("stores nothing where the page did not allow a tab visit", () =>
-    Effect.gen(function* noStorage() {
-      const tab = new Map<string, string>();
-      const [first] = yield* anonymousVisit(stubBrowser(undefined, tab, false));
-
-      const [second] = yield* anonymousVisit(
-        stubBrowser(undefined, tab, false)
-      );
-
-      expect(tab.size).toBe(0);
-      expect(first?.event).toBe("$pageview");
-      expect(second?.distinct_id).not.toBe(first?.distinct_id);
     })
   );
 

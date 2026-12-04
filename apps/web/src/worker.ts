@@ -27,7 +27,7 @@ import type { EdgeRoute } from "./edge-routes.js";
 import {
   analyticsOf,
   proxyIngest,
-  keepsTabVisit,
+  analyticsAllowedFor,
   withAnalyticsKey,
 } from "./server/analytics.js";
 import type { AnalyticsBindings } from "./server/analytics.js";
@@ -526,7 +526,7 @@ const respondTo = async (
             )
       ),
       analyticsOf(bindings),
-      keepsTabVisit(request)
+      analyticsAllowedFor(request)
     )
   );
 

@@ -2,12 +2,7 @@ import { postHogConfigOf, postHogHostOf } from "@rat-stack/core";
 import type { PostHogConfigValue } from "@rat-stack/core";
 import { Effect, Option, Schema } from "effect";
 
-import {
-  ANALYTICS_KEY_META,
-  ANALYTICS_VISIT_META,
-  INGEST_PREFIX,
-  TAB_VISIT,
-} from "../edge-routes.js";
+import { ANALYTICS_KEY_META, INGEST_PREFIX } from "../edge-routes.js";
 
 export interface AnalyticsBindings {
   readonly POSTHOG_PROJECT_KEY?: string;
@@ -42,6 +37,8 @@ const keyOfBody = (body: string) =>
   );
 
 const NO_STORE = "no-store";
+
+const VISITOR_ONLY = "private, max-age=0";
 
 const refuse = (status: number) =>
   new Response(null, { headers: { "cache-control": NO_STORE }, status });
@@ -109,11 +106,11 @@ const VisitorLocation = Schema.Struct({
   regionCode: Schema.optional(Schema.String),
 });
 
-const TAB_VISIT_COUNTRIES: ReadonlySet<string> = new Set(["CA", "US"]);
+const ANALYTICS_COUNTRIES: ReadonlySet<string> = new Set(["CA", "US"]);
 
 const DEFAULT_OFF_REGIONS: ReadonlySet<string> = new Set(["CA:QC"]);
 
-export const keepsTabVisit = (request: Request) => {
+export const analyticsAllowedFor = (request: Request) => {
   // SAFETY: the Workers runtime adds `cf` to every incoming Request; the DOM Request type omits it.
   const { cf } = request as Request & { readonly cf?: unknown };
 
@@ -122,7 +119,7 @@ export const keepsTabVisit = (request: Request) => {
       ({ country, regionCode }) =>
         country !== undefined &&
         regionCode !== undefined &&
-        TAB_VISIT_COUNTRIES.has(country) &&
+        ANALYTICS_COUNTRIES.has(country) &&
         !DEFAULT_OFF_REGIONS.has(`${country}:${regionCode}`)
     )
   );
@@ -131,8 +128,9 @@ export const keepsTabVisit = (request: Request) => {
 export const withAnalyticsKey = (
   response: Response,
   config: Option.Option<PostHogConfigValue>,
-  tabVisit = false
+  allowed: boolean
 ) =>
+  !allowed ||
   Option.isNone(config) ||
   response.body === null ||
   !(response.headers.get("content-type") ?? "").startsWith("text/html")
@@ -145,16 +143,13 @@ export const withAnalyticsKey = (
           const tagged = new Response(
             html.replace(
               "</head>",
-              `<meta name="${ANALYTICS_KEY_META}" content="${config.value.key}">${
-                tabVisit
-                  ? `<meta name="${ANALYTICS_VISIT_META}" content="${TAB_VISIT}">`
-                  : ""
-              }</head>`
+              `<meta name="${ANALYTICS_KEY_META}" content="${config.value.key}"></head>`
             ),
             response
           );
 
           tagged.headers.delete("content-length");
+          tagged.headers.set("cache-control", VISITOR_ONLY);
 
           return tagged;
         }),
