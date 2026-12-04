@@ -252,35 +252,37 @@ const disabled = {
 
 const browserAnalytics = (campaign: Properties) =>
   Effect.gen(function* makeAnalytics() {
+    const keyContent = document
+      .querySelector(`meta[name="${ANALYTICS_KEY_META}"]`)
+      ?.getAttribute("content");
+
+    if (keyContent === null || keyContent === undefined) {
+      return disabled;
+    }
+
     // SAFETY: Global Privacy Control is a Navigator field TypeScript's DOM types do not declare yet.
     const signals = navigator as Navigator & PrivacySignals;
 
     const freshSessionId = yield* uuidV7;
     const freshAnonymousId = yield* uuidV7;
-    const fresh = { anonymousId: freshAnonymousId, sessionId: freshSessionId };
 
-    const { anonymousId, identified, sessionId } = visitOf(
-      tabStorage.read(),
-      yield* Clock.currentTimeMillis,
-      fresh
-    );
-
-    const key = analyticsKeyOf(
-      document
-        .querySelector(`meta[name="${ANALYTICS_KEY_META}"]`)
-        ?.getAttribute("content"),
-      {
-        anonymousId,
-        doNotTrack: signals.doNotTrack,
-        gpc: signals.globalPrivacyControl === true,
-        hostname: location.hostname,
-        protocol: location.protocol,
-      }
-    );
+    const key = analyticsKeyOf(keyContent, {
+      anonymousId: freshAnonymousId,
+      doNotTrack: signals.doNotTrack,
+      gpc: signals.globalPrivacyControl === true,
+      hostname: location.hostname,
+      protocol: location.protocol,
+    });
 
     if (Option.isNone(key)) {
       return disabled;
     }
+
+    const { anonymousId, identified, sessionId } = visitOf(
+      tabStorage.read(),
+      yield* Clock.currentTimeMillis,
+      { anonymousId: freshAnonymousId, sessionId: freshSessionId }
+    );
 
     const client = yield* HttpClient.HttpClient;
     const run = Effect.runForkWith(yield* Effect.context());

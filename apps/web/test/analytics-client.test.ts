@@ -437,6 +437,48 @@ describe("analytics visit", () => {
     })
   );
 
+  it.effect("reads nothing from the device on a page without the key", () =>
+    Effect.gen(function* untagged() {
+      const reads: string[] = [];
+
+      stubBrowser();
+      vi.stubGlobal("document", {
+        addEventListener: vi.fn(),
+        querySelector: () => null,
+        referrer: "",
+        visibilityState: "visible",
+      });
+      vi.stubGlobal(
+        "navigator",
+        new Proxy(
+          {},
+          {
+            get: (_target, name) => {
+              reads.push(String(name));
+
+              return null;
+            },
+          }
+        )
+      );
+      vi.stubGlobal("window", {
+        addEventListener: vi.fn(),
+        get sessionStorage() {
+          reads.push("sessionStorage");
+
+          return null;
+        },
+      });
+
+      const wire = postings();
+
+      yield* withAnalytics(wire.fetch, (send) => send([pageView]));
+
+      expect(reads).toStrictEqual([]);
+      expect(wire.bodies).toStrictEqual([]);
+    })
+  );
+
   it("starts a new session after 30 idle minutes, same visitor", () => {
     const stored = JSON.stringify({
       anonymousId: "anon",

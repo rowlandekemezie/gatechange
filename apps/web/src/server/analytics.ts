@@ -155,6 +155,8 @@ export const withAnalyticsKey = (
           );
 
           tagged.headers.delete("content-length");
+          tagged.headers.delete("etag");
+          tagged.headers.delete("last-modified");
 
           if (!(tagged.headers.get("cache-control") ?? "").includes(NO_STORE)) {
             tagged.headers.set("cache-control", VISITOR_ONLY);
