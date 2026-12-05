@@ -14,9 +14,14 @@ import {
 import { AlertStore } from "./alert-store.js";
 import { MAX_SAVED_SEARCHES } from "./alerts.js";
 import { AlreadyPro } from "./already-pro.js";
-import { BillingStore } from "./billing-store.js";
+import { BillingStore, CheckoutSlot } from "./billing-store.js";
 import { BillingUnavailable } from "./billing-unavailable.js";
-import { Billing, entitlementOfAccount } from "./billing.js";
+import {
+  Billing,
+  CHECKOUT_CLAIM_MILLIS,
+  CHECKOUT_OPEN_MILLIS,
+  entitlementOfAccount,
+} from "./billing.js";
 import { companyIntelOf } from "./company-intel.js";
 import {
   accountContract,
@@ -47,6 +52,7 @@ import {
 import { isPro, proFiltersCleared, usesProFilters } from "./entitlement.js";
 import type { JobStoreUnavailable } from "./job-store-unavailable.js";
 import { JobStore } from "./job-store.js";
+import { regionsOfSelection } from "./job.js";
 import type { JobQueryValue } from "./job.js";
 import { NoBillingAccount } from "./no-billing-account.js";
 import { PostingFeeds } from "./posting-feeds.js";
@@ -62,6 +68,7 @@ const viewerIsPro = CurrentViewer.pipe(
   Effect.flatMap((viewer) =>
     Viewer.$match(viewer, {
       Anonymous: () => Effect.succeed(false),
+      FreeHolder: () => Effect.succeed(false),
       Member: ({ account: member }) =>
         entitlementOfAccount(member.id).pipe(Effect.map(isPro)),
     })
@@ -78,7 +85,12 @@ const servedQuery = (query: JobQueryValue) =>
 export const listJobs = implement(listJobsContract, (query) =>
   Effect.gen(function* listJobsHandler() {
     const store = yield* JobStore;
-    const served = yield* servedQuery(query);
+
+    const served = yield* servedQuery({
+      ...query,
+      regions: regionsOfSelection(query.regions),
+    });
+
     const generatedAt = yield* Clock.currentTimeMillis;
 
     const listing = yield* store.list(
@@ -149,7 +161,7 @@ export const saveSearch = implement(saveSearchContract, ({ filters }) =>
 
     const saved = yield* store.saveSearch(
       member.id,
-      filters,
+      { ...filters, regions: regionsOfSelection(filters.regions) },
       yield* Clock.currentTimeMillis,
       MAX_SAVED_SEARCHES
     );
@@ -256,6 +268,9 @@ const billingCustomerOf = Effect.fn("billingCustomerOf")(
   }
 );
 
+const minutesUntil = (at: number, now: number) =>
+  Math.max(1, Math.ceil((at - now) / 60_000));
+
 export const proPlans = implement(proPlansContract, () =>
   Billing.use((billing) => Effect.succeed(billing.plans))
 );
@@ -276,10 +291,58 @@ export const startCheckout = implement(startCheckoutContract, ({ plan }) =>
     }
 
     const customer = yield* billingCustomerOf(member);
+    const store = yield* BillingStore;
+    const startedAt = yield* Clock.currentTimeMillis;
 
-    const url = yield* billing.checkout({ account: member, customer, plan });
+    const claim = {
+      account: member.id,
+      heldUntil: startedAt + CHECKOUT_CLAIM_MILLIS,
+      plan,
+      startedAt,
+    };
 
-    return { url };
+    const expiresAt = startedAt + CHECKOUT_OPEN_MILLIS;
+
+    const openSession = Effect.gen(function* openSession() {
+      const session = yield* billing.checkout({
+        account: member,
+        customer,
+        expiresAt,
+        plan,
+      });
+
+      const kept = yield* store.openCheckout(claim, {
+        expiresAt,
+        sessionId: session.id,
+        url: session.url,
+      });
+
+      return kept
+        ? { url: session.url }
+        : yield* new BillingUnavailable({
+            message: "Checkout took too long to open. Try again.",
+          });
+    }).pipe(
+      Effect.onError(() => store.releaseCheckout(claim).pipe(Effect.ignore))
+    );
+
+    return yield* CheckoutSlot.$match(yield* store.claimCheckout(claim), {
+      Claimed: () => openSession,
+      Open: (open) =>
+        open.plan === plan
+          ? Effect.succeed({ url: open.url })
+          : Effect.fail(
+              new BillingUnavailable({
+                message: `Your ${open.plan} checkout is still open. Choose ${open.plan} to finish it, or choose ${plan} in ${minutesUntil(open.expiresAt, startedAt)} minutes.`,
+              })
+            ),
+      Opening: () =>
+        Effect.fail(
+          new BillingUnavailable({
+            message: "Your checkout is still opening. Try again in a minute.",
+          })
+        ),
+    });
   })
 );
 

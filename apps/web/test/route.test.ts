@@ -6,9 +6,12 @@ import {
   RoleLevel,
   roleLevels,
   seniorities,
+  RegionGroup,
+  regionGroups,
+  regionsOfSelection,
 } from "@rat-stack/core/contracts";
 import type { RoleLevelValue } from "@rat-stack/core/contracts";
-import { Option, Schema } from "effect";
+import { Option, pipe, Schema } from "effect";
 import { fromString } from "foldkit/url";
 
 import {
@@ -17,13 +20,13 @@ import {
   Filters,
   inOrderOf,
   queryOf,
-  RegionGroup,
-  regionGroups,
+  SEARCH_LENGTH,
   toggled,
 } from "../src/client/board/filters.js";
 import type { FiltersValue } from "../src/client/board/filters.js";
 import {
   boardUrl,
+  cacheableBoardPathOf,
   companyRouter,
   jobRouter,
   roleRouter,
@@ -79,6 +82,31 @@ describe("board route", () => {
       );
     },
     { arbitrary: { runs: 2000 } }
+  );
+
+  it.prop(
+    "a board URL the UI builds caches under a key that parses back to its own filters",
+    { filters: Filters },
+    ({ filters }) => {
+      const path = boardUrl(filters);
+      const route = routeAt(path);
+
+      const key = Schema.is(Route.Board)(route)
+        ? cacheableBoardPathOf(
+            new URL(`${ORIGIN}${path}`).searchParams,
+            route.filters
+          )
+        : Option.none();
+
+      const cacheable =
+        path !== boardUrl(defaultFilters) &&
+        Schema.is(Route.Board)(route) &&
+        route.filters.search.length <= SEARCH_LENGTH;
+
+      expect(pipe(key, Option.map(routeAt)), path).toStrictEqual(
+        cacheable ? Option.some(route) : Option.none()
+      );
+    }
   );
 
   it.prop(
@@ -225,6 +253,16 @@ describe("board query", () => {
       expect(Schema.is(JobQuery)(query)).toBe(true);
       expect(query.salaryFloor).toStrictEqual(filters.salaryFloor);
       expect(query.seniorities).toStrictEqual(filters.seniorities);
+    }
+  );
+
+  it.prop(
+    "the server expanding a board query's regions again leaves them unchanged",
+    { filters: Filters },
+    ({ filters }) => {
+      const { regions } = queryOf(filters, 0);
+
+      expect(regionsOfSelection(regions)).toStrictEqual(regions);
     }
   );
 });

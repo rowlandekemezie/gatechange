@@ -1,0 +1,45 @@
+---
+title: "Two quick stage moves on a tracked job"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: saving
+    lg1: settled
+  }
+  class lg0 blue
+  class lg1 teal
+  s0: Settled, card says Saved
+  s1: Saving one move
+  s2: Saving two moves
+  s3: Settled, card says Applied
+  s4: Settled, card says Interviewing
+  s5: Settled with error banner, card says Saved
+  s6: Settled with error banner, card says Applied
+  s7: Settled with error banner, card says Interviewing
+  [*] --> s0
+  s0 --> s1: you pick a new stage
+  s1 --> s2: you pick a new stage
+  s1 --> s3: a reply reaches the page
+  s1 --> s4: a reply reaches the page
+  s1 --> s5: a reply reaches the page
+  s3 --> s2: you pick a new stage
+  s4 --> s2: you pick a new stage
+  s2 --> s6: a reply reaches the page
+  s2 --> s7: a reply reaches the page
+  s2 --> s5: a reply reaches the page
+  s1 --> s6: a reply reaches the page
+  s1 --> s7: a reply reaches the page
+  s5 --> s2: you pick a new stage
+  s2 --> s3: a reply reaches the page
+  s2 --> s4: a reply reaches the page
+  s2 --> s0: a reply reaches the page
+  s6 --> s2: you pick a new stage
+  s7 --> s2: you pick a new stage
+  class s0 teal
+  class s1 blue
+  class s2 blue
+  class s3 teal
+  class s4 teal
+  class s5 teal
+  class s6 teal
+  class s7 teal

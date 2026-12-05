@@ -42,7 +42,6 @@ import {
   feedSucceededStatement,
   findJobStatement,
   historyStatement,
-  intelSightingStatements,
   lastRunStatement,
   listJobsStatement,
   heldListingsStatement,
@@ -62,7 +61,7 @@ import {
   BOARD_MODEL_PREFIX,
   saveBoardFactsStatement,
   saveEnrichmentStatement,
-  sightingStatement,
+  sightingStatements,
   sitemapJobsStatement,
   TOP_COMPANIES,
   trackedSinceStatement,
@@ -122,6 +121,7 @@ const ListedJobRow = Schema.Struct({
   departed_at: Schema.NullOr(Count),
   opened_at: Count,
   reposts: Count,
+  total: Count,
 });
 
 const IdRow = Schema.Struct({ id: Schema.String });
@@ -519,27 +519,31 @@ export const makeJobStore = Effect.gen(function* makeJobStore() {
         .all("historyOf", historyStatement(job), HistoryRow)
         .pipe(Effect.map((rows) => Option.map(Array.head(rows), historyOfRow))),
     list: (query, now, sources) =>
-      Effect.all(
-        {
-          rows: sql.all(
-            "listJobs",
-            listJobsStatement(query, now, sources),
-            ListedJobRow
-          ),
-          total: sql.all(
-            "countJobs",
-            countJobsStatement(query, now, sources),
-            TotalRow
-          ),
-        },
-        { concurrency: 2 }
-      ).pipe(
-        Effect.flatMap(({ rows, total }) =>
-          pipe(rows, Array.map(listedJobOfRow(now)), Effect.all).pipe(
-            Effect.map((jobs) => ({ jobs, total: totalOf(total) }))
-          )
-        )
-      ),
+      Effect.gen(function* listJobs() {
+        const rows = yield* sql.all(
+          "listJobs",
+          listJobsStatement(query, now, sources),
+          ListedJobRow
+        );
+
+        const total = yield* Option.match(Array.head(rows), {
+          onNone: () =>
+            query.offset === 0
+              ? Effect.succeed(0)
+              : sql
+                  .all(
+                    "countJobs",
+                    countJobsStatement(query, now, sources),
+                    TotalRow
+                  )
+                  .pipe(Effect.map(totalOf)),
+          onSome: (row) => Effect.succeed(row.total),
+        });
+
+        const jobs = yield* Effect.all(rows.map(listedJobOfRow(now)));
+
+        return { jobs, total };
+      }),
 
     markListed: (feedKey, ids, seenAt) =>
       ids.length === 0
@@ -607,10 +611,7 @@ export const makeJobStore = Effect.gen(function* makeJobStore() {
             "recordSightings",
             pipe(
               chunk,
-              Array.flatMap((listing) => [
-                sightingStatement(listing, seenAt),
-                ...intelSightingStatements(listing, seenAt),
-              ])
+              Array.flatMap((listing) => sightingStatements(listing, seenAt))
             )
           ),
         { discard: true }
@@ -633,8 +634,7 @@ export const makeJobStore = Effect.gen(function* makeJobStore() {
           Array.map(
             Array.flatMap((job) => [
               upsertJobStatement(job),
-              sightingStatement(job, seenAt),
-              ...intelSightingStatements(job, seenAt),
+              ...sightingStatements(job, seenAt),
             ])
           )
         );

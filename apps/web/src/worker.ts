@@ -7,7 +7,12 @@ import { fromString } from "foldkit/url";
 import { hasNoSelection, queryOf } from "./client/board/filters.js";
 import { Preload } from "./client/board/model.js";
 import { collectListing, isListingRoute } from "./client/listing.js";
-import { canonicalPathOf, Route, routeOfUrl } from "./client/route.js";
+import {
+  cacheableBoardPathOf,
+  canonicalPathOf,
+  Route,
+  routeOfUrl,
+} from "./client/route.js";
 import type { RouteValue } from "./client/route.js";
 import {
   CANONICAL_REDIRECT_CACHE_CONTROL,
@@ -15,12 +20,14 @@ import {
   HASHED_ASSET_CACHE_CONTROL,
   PRIVATE_CACHE_CONTROL,
   PRIVATE_REFERRER_POLICY,
+  SITE_HEADERS,
   UNREDIRECTED_PATHS,
 } from "./edge-routes.js";
 import type { EdgeRoute } from "./edge-routes.js";
 import {
   analyticsOf,
   proxyIngest,
+  analyticsAllowedFor,
   withAnalyticsKey,
 } from "./server/analytics.js";
 import type { AnalyticsBindings } from "./server/analytics.js";
@@ -28,13 +35,14 @@ import { clientOf, shellOf, sitemapJobs } from "./server/backend.js";
 import type { ServiceBinding } from "./server/backend.js";
 import { throughEdgeCache } from "./server/edge-cache.js";
 import type { Lifetime } from "./server/edge-cache.js";
-import { backendOf } from "./server/preview-backend.js";
 import {
+  agentCallAllowed,
   readAllowed,
   RETRY_AFTER_SECONDS,
   tooManyReads,
-} from "./server/read-limit.js";
-import type { RateLimiter, ReadLimits } from "./server/read-limit.js";
+} from "./server/edge-limit.js";
+import type { EdgeLimits } from "./server/edge-limit.js";
+import { backendOf } from "./server/preview-backend.js";
 import { renderPage } from "./server/render.js";
 import {
   closedRobotsTxt,
@@ -43,11 +51,9 @@ import {
   sitemapXml,
 } from "./server/sitemap.js";
 
-interface EdgeBindings extends AnalyticsBindings, ReadLimits {
+interface EdgeBindings extends AnalyticsBindings, EdgeLimits {
   readonly ASSETS: ServiceBinding;
   readonly BACKEND: ServiceBinding;
-  readonly MCP_ANONYMOUS_LIMIT: RateLimiter;
-  readonly MCP_TOKEN_LIMIT: RateLimiter;
   readonly SITE_INDEXING?: string;
 }
 
@@ -68,6 +74,18 @@ const withoutSharedCache = (route: EdgeRoute, response: Response) => {
 
   if (route === "private") {
     guarded.headers.set("referrer-policy", PRIVATE_REFERRER_POLICY);
+  }
+
+  return guarded;
+};
+
+const withSiteHeaders = (response: Response) => {
+  const guarded = new Response(response.body, response);
+
+  for (const [name, value] of Object.entries(SITE_HEADERS)) {
+    if (!guarded.headers.has(name)) {
+      guarded.headers.set(name, value);
+    }
   }
 
   return guarded;
@@ -210,6 +228,8 @@ const preloadOf = (
 
 const PAGE_PREFIXES = ["/jobs/", "/companies/", "/roles/"];
 
+const isFilteredBoard = (url: URL) => url.pathname === "/" && url.search !== "";
+
 const isPage = (pathname: string) =>
   ["/", "/pricing", "/about", "/privacy", "/terms", "/contact"].includes(
     pathname
@@ -230,6 +250,25 @@ const pageUrlOf = (url: URL, route: RouteValue) => {
   return pageUrl;
 };
 
+const cachedPageUrlOf = (url: URL, route: RouteValue): Option.Option<URL> => {
+  if (!Schema.is(Route.Board)(route) || url.search === "") {
+    return Option.some(pageUrlOf(url, route));
+  }
+
+  return Option.map(
+    cacheableBoardPathOf(url.searchParams, route.filters),
+    (path) => new URL(path, url.origin)
+  );
+};
+
+const busyBoard = (shell: string) => {
+  const busy = respond(shell, "text/html", 429);
+
+  busy.headers.set("retry-after", String(RETRY_AFTER_SECONDS));
+
+  return busy;
+};
+
 const servePage = (
   bindings: EdgeBindings,
   request: Request,
@@ -239,11 +278,13 @@ const servePage = (
   Effect.gen(function* serveRenderedPage() {
     const route = routeOfUrl(yield* Effect.fromOption(fromString(url.href)));
 
-    const pageUrl = pageUrlOf(url, route);
+    const cachedUrl = cachedPageUrlOf(url, route);
+
+    const pageUrl = Option.getOrElse(cachedUrl, () => url);
 
     const shell = yield* shellOf(bindings.ASSETS, url.origin);
 
-    const fresh = Effect.gen(function* renderFreshPage() {
+    const render = Effect.gen(function* renderFreshPage() {
       const preload = yield* preloadOf(
         bindings.BACKEND,
         route,
@@ -257,7 +298,15 @@ const servePage = (
       return respond(page.html, "text/html", page.status);
     });
 
-    if (Schema.is(Route.Board)(route) && url.search !== "") {
+    const fresh = isFilteredBoard(url)
+      ? Effect.flatMap(
+          // @effect-diagnostics-next-line asyncFunction:off -- The Rate Limiting binding is Promise-based.
+          Effect.promise(async () => await readAllowed(request, bindings)),
+          (allowed) => (allowed ? render : Effect.succeed(busyBoard(shell)))
+        )
+      : render;
+
+    if (Option.isNone(cachedUrl)) {
       const response = yield* fresh;
 
       response.headers.set("cache-control", PRIVATE_CACHE_CONTROL);
@@ -265,7 +314,7 @@ const servePage = (
       return Option.some(response);
     }
 
-    const key = yield* pageKeyOf(pageUrl, shell);
+    const key = yield* pageKeyOf(cachedUrl.value, shell);
 
     return Option.some(yield* throughEdgeCache(request, key, lifetime, fresh));
   }).pipe(
@@ -392,21 +441,6 @@ const serveSite = (
     : Effect.succeedNone;
 };
 
-// @effect-diagnostics-next-line asyncFunction:off -- The Rate Limiting binding is Promise-based.
-const agentCallAllowed = async (request: Request, bindings: EdgeBindings) => {
-  const limiter = request.headers.has("authorization")
-    ? bindings.MCP_TOKEN_LIMIT
-    : bindings.MCP_ANONYMOUS_LIMIT;
-
-  const caller = request.headers.get("cf-connecting-ip") ?? "unknown";
-
-  const { success } = await limiter.limit({
-    key: `${new URL(request.url).host}|${caller}`,
-  });
-
-  return success;
-};
-
 const tooManyAgentCalls = (request: Request) =>
   Response.json(
     {
@@ -422,19 +456,85 @@ const tooManyAgentCalls = (request: Request) =>
     { headers: { "retry-after": String(RETRY_AFTER_SECONDS) }, status: 429 }
   );
 
-// @effect-diagnostics-next-line asyncFunction:off -- The ASSETS binding is Promise-based.
-const busyBoard = async (bindings: EdgeBindings, url: URL) => {
-  const shell = await bindings.ASSETS.fetch(new URL("/", url.origin));
+// @effect-diagnostics-next-line asyncFunction:off -- Cloudflare's module Worker contract is a Promise-returning fetch handler.
+const respondTo = async (
+  request: Request,
+  environment: WorkerBindings,
+  lifetime: Lifetime
+): Promise<Response> => {
+  const requested = new URL(request.url);
 
-  const busy = new Response(shell.body, {
-    headers: shell.headers,
-    status: 429,
-  });
+  const canonical = UNREDIRECTED_PATHS.has(requested.pathname)
+    ? Option.none<URL>()
+    : canonicalSiteUrlOf(requested);
 
-  busy.headers.set("cache-control", PRIVATE_CACHE_CONTROL);
-  busy.headers.set("retry-after", String(RETRY_AFTER_SECONDS));
+  if (Option.isSome(canonical)) {
+    return redirectTo(request, canonical.value);
+  }
 
-  return busy;
+  const backend = backendOf(environment, globalThis.fetch);
+
+  if (backend === undefined) {
+    return respond("Preview backend unavailable", "text/plain", 503);
+  }
+
+  const bindings: EdgeBindings = { ...environment, BACKEND: backend };
+  const url = siteUrlOf(request);
+  const route = edgeRouteOf(url.pathname);
+
+  if (route === "agent") {
+    return withoutSharedCache(
+      route,
+      (await agentCallAllowed(request, bindings))
+        ? await bindings.BACKEND.fetch(request)
+        : tooManyAgentCalls(request)
+    );
+  }
+
+  if (route === "analytics") {
+    return await Effect.runPromise(
+      proxyIngest(request, analyticsOf(bindings), globalThis.fetch)
+    );
+  }
+
+  if (route === "rpc") {
+    return withoutSharedCache(
+      route,
+      (await readAllowed(request, bindings))
+        ? await bindings.BACKEND.fetch(request)
+        : tooManyReads()
+    );
+  }
+
+  if (route === "backend") {
+    return withoutSharedCache(route, await bindings.BACKEND.fetch(request));
+  }
+
+  const served =
+    route === "public"
+      ? await Effect.runPromise(serveSite(request, url, bindings, lifetime))
+      : Option.none<Response>();
+
+  const response = await Effect.runPromise(
+    withAnalyticsKey(
+      withoutSharedCache(
+        route,
+        Option.isSome(served)
+          ? served.value
+          : await Effect.runPromise(
+              serveUnmatched(bindings, request, url, lifetime)
+            )
+      ),
+      analyticsOf(bindings),
+      analyticsAllowedFor(request)
+    )
+  );
+
+  return bindings.SITE_INDEXING === "index" &&
+    !isFilteredBoard(url) &&
+    response.status !== 404
+    ? response
+    : noindex(response);
 };
 
 export default {
@@ -443,86 +543,6 @@ export default {
     request: Request,
     environment: WorkerBindings,
     lifetime: Lifetime
-  ): Promise<Response> => {
-    const requested = new URL(request.url);
-
-    const canonical = UNREDIRECTED_PATHS.has(requested.pathname)
-      ? Option.none<URL>()
-      : canonicalSiteUrlOf(requested);
-
-    if (Option.isSome(canonical)) {
-      return redirectTo(request, canonical.value);
-    }
-
-    const backend = backendOf(environment, globalThis.fetch);
-
-    if (backend === undefined) {
-      return respond("Preview backend unavailable", "text/plain", 503);
-    }
-
-    const bindings: EdgeBindings = { ...environment, BACKEND: backend };
-    const url = siteUrlOf(request);
-    const route = edgeRouteOf(url.pathname);
-
-    if (route === "agent") {
-      return withoutSharedCache(
-        route,
-        (await agentCallAllowed(request, bindings))
-          ? await bindings.BACKEND.fetch(request)
-          : tooManyAgentCalls(request)
-      );
-    }
-
-    if (route === "analytics") {
-      return await Effect.runPromise(
-        proxyIngest(request, analyticsOf(bindings), globalThis.fetch)
-      );
-    }
-
-    if (route === "rpc") {
-      return withoutSharedCache(
-        route,
-        (await readAllowed(request, bindings))
-          ? await bindings.BACKEND.fetch(request)
-          : tooManyReads()
-      );
-    }
-
-    if (route === "backend") {
-      return withoutSharedCache(route, await bindings.BACKEND.fetch(request));
-    }
-
-    const filteredBoard = url.pathname === "/" && url.search !== "";
-
-    const busy = filteredBoard && !(await readAllowed(request, bindings));
-
-    const site =
-      route === "public"
-        ? serveSite(request, url, bindings, lifetime)
-        : Effect.succeedNone;
-
-    const served = busy
-      ? Option.some(await busyBoard(bindings, url))
-      : await Effect.runPromise(site);
-
-    const response = await Effect.runPromise(
-      withAnalyticsKey(
-        withoutSharedCache(
-          route,
-          Option.isSome(served)
-            ? served.value
-            : await Effect.runPromise(
-                serveUnmatched(bindings, request, url, lifetime)
-              )
-        ),
-        analyticsOf(bindings)
-      )
-    );
-
-    return bindings.SITE_INDEXING === "index" &&
-      !filteredBoard &&
-      response.status !== 404
-      ? response
-      : noindex(response);
-  },
+  ): Promise<Response> =>
+    withSiteHeaders(await respondTo(request, environment, lifetime)),
 };

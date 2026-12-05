@@ -1,4 +1,5 @@
 // @effect-diagnostics asyncFunction:off -- The module Worker fetch handler, its bindings, and the Cache API are Promise-based.
+import { it as effectIt } from "@effect/vitest";
 import { toRpcGroup } from "@rat-stack/capability/rpc-group";
 import { jobBoardContracts } from "@rat-stack/core/contracts";
 import type { JobQueryValue, ListedJobValue } from "@rat-stack/core/contracts";
@@ -20,6 +21,7 @@ import indexHtml from "../index.html?raw";
 import { Flags } from "../src/client/board/model.js";
 import { init as startBoard } from "../src/client/board/update.js";
 import { jobRouter } from "../src/client/route.js";
+import { edgeRouteOf } from "../src/edge-routes.js";
 import { addServerCommandOf } from "../src/features/agent-tokens/view.js";
 import worker from "../src/worker.js";
 
@@ -134,10 +136,13 @@ const backend = HttpRouter.toWebHandler(
 interface EdgeOptions {
   readonly backendStatus?: number;
   readonly indexing?: string;
+  readonly publicReads?: number;
 }
 
 const edge = (shell: string, options: EdgeOptions = {}) => {
   const calls = { assets: 0, backend: 0 };
+  const reads = { counted: 0 };
+  const publicReads = options.publicReads ?? Number.POSITIVE_INFINITY;
   const backendCredentials: boolean[] = [];
   const forwarded: string[] = [];
   const pending: Promise<unknown>[] = [];
@@ -179,7 +184,13 @@ const edge = (shell: string, options: EdgeOptions = {}) => {
     },
     MCP_ANONYMOUS_LIMIT: unlimited,
     MCP_TOKEN_LIMIT: unlimited,
-    PUBLIC_READ_LIMIT: unlimited,
+    PUBLIC_READ_LIMIT: {
+      limit: async () => {
+        reads.counted += 1;
+
+        return await Promise.resolve({ success: reads.counted <= publicReads });
+      },
+    },
     SESSION_READ_LIMIT: unlimited,
     SITE_INDEXING: options.indexing ?? "index",
   };
@@ -203,7 +214,7 @@ const edge = (shell: string, options: EdgeOptions = {}) => {
     return { headers: response.headers, html, status: response.status };
   };
 
-  return { backendCredentials, calls, forwarded, get, send };
+  return { backendCredentials, calls, forwarded, get, reads, send };
 };
 
 const stored = new Map<string, Response>();
@@ -218,6 +229,16 @@ const pageCache = {
 
 const storedPages = () =>
   [...stored.keys()].filter((key) => !key.includes("/board-stats"));
+
+const searchOf = (key: string) => {
+  const url = new URL(key);
+
+  url.searchParams.delete("shell");
+
+  return url.search;
+};
+
+const SHARED_CACHE_CONTROL = "public, max-age=0, s-maxage=600";
 
 beforeEach(() => {
   publicJobs.mockClear();
@@ -287,7 +308,7 @@ describe("public landing pages", () => {
     expect(site.calls.backend).toBe(0);
   });
 
-  it("retains URL filters without sharing the filtered response with the root", async () => {
+  it("retains URL filters in their own cache entry, apart from the root", async () => {
     const site = edge(indexHtml);
     const plain = await site.get(`${ORIGIN}/`);
     const filtered = await site.get(`${ORIGIN}/?q=absent&role=director&age=30`);
@@ -298,7 +319,7 @@ describe("public landing pages", () => {
     expect(filtered.html).toContain('value="absent"');
     expect(filtered.html).toContain('<meta name="robots" content="noindex"');
     expect(filtered.headers.get("x-robots-tag")).toBe("noindex");
-    expect(filtered.headers.get("cache-control")).toBe("private, no-store");
+    expect(filtered.headers.get("cache-control")).toBe(SHARED_CACHE_CONTROL);
     expect(plainAgain.html).toBe(plain.html);
     expect(publicJobs.mock.lastCall?.[0]).toEqual(
       expect.objectContaining({
@@ -307,7 +328,10 @@ describe("public landing pages", () => {
         search: "absent",
       })
     );
-    expect(storedPages()).toHaveLength(1);
+    expect(storedPages().map(searchOf)).toStrictEqual([
+      "",
+      "?age=30&q=absent&role=director",
+    ]);
     expect(site.calls.backend).toBe(3);
   });
 
@@ -322,7 +346,9 @@ describe("public landing pages", () => {
       expect(variant.html).toContain('<meta name="robots" content="noindex"');
       expect(plain.headers.has("x-robots-tag")).toBe(false);
       expect(plain.html).not.toContain('<meta name="robots" content="noindex"');
-      expect(storedPages()).toHaveLength(1);
+      expect(storedPages().filter((key) => searchOf(key) === "")).toHaveLength(
+        1
+      );
     }
   );
 
@@ -555,14 +581,14 @@ describe("tracking parameters", () => {
     expect(storedPages()).toHaveLength(1);
   });
 
-  it("keeps real filters private and noindex next to a tracking parameter", async () => {
+  it("caches real filters under their own key, noindex, next to a tracking parameter", async () => {
     const site = edge(indexHtml);
     const page = await site.get(`${ORIGIN}/?ref=producthunt&q=absent`);
 
     expect(page.html).toContain('value="absent"');
-    expect(page.headers.get("cache-control")).toBe("private, no-store");
+    expect(page.headers.get("cache-control")).toBe(SHARED_CACHE_CONTROL);
     expect(page.headers.get("x-robots-tag")).toBe("noindex");
-    expect(storedPages()).toHaveLength(0);
+    expect(storedPages().map(searchOf)).toStrictEqual(["?q=absent"]);
   });
 });
 
@@ -766,6 +792,128 @@ describe("not-found pages", () => {
   });
 });
 
+describe("filtered board cache", () => {
+  it("serves equivalent filter URLs from one canonical entry", async () => {
+    const site = edge(indexHtml);
+
+    const first = await site.get(
+      `${ORIGIN}/?role=director,vice-president&age=30`
+    );
+
+    const reordered = await site.get(
+      `${ORIGIN}/?age=30&role=vice-president,director`
+    );
+
+    const repeated = await site.get(
+      `${ORIGIN}/?role=director,director,vice-president&age=30&utm_source=mail`
+    );
+
+    expect(reordered.html).toBe(first.html);
+    expect(repeated.html).toBe(first.html);
+    expect(publicJobs).toHaveBeenCalledOnce();
+    expect(first.html).toContain(
+      `<link rel="canonical" href="${ORIGIN}/?age=30&amp;role=vice-president%2Cdirector"`
+    );
+    expect(storedPages().map(searchOf)).toStrictEqual([
+      "?age=30&role=vice-president%2Cdirector",
+    ]);
+  });
+
+  it("answers a repeat without the backend or the read limit", async () => {
+    const site = edge(indexHtml, { publicReads: 1 });
+
+    const first = await site.get(`${ORIGIN}/?role=director`);
+    const second = await site.get(`${ORIGIN}/?role=director`);
+
+    expect(second.status).toBe(200);
+    expect(second.html).toBe(first.html);
+    expect(second.headers.get("cache-control")).toBe(SHARED_CACHE_CONTROL);
+    expect(second.headers.get("x-robots-tag")).toBe("noindex");
+    expect(site.reads.counted).toBe(1);
+    expect(publicJobs).toHaveBeenCalledOnce();
+  });
+
+  it("counts a miss against the read limit and caches no refusal", async () => {
+    const site = edge(indexHtml, { publicReads: 0 });
+
+    const refused = await site.get(`${ORIGIN}/?role=director`);
+
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("cache-control")).toBe("private, no-store");
+    expect(refused.headers.get("retry-after")).toBe("60");
+    expect(site.reads.counted).toBe(1);
+    expect(publicJobs).not.toHaveBeenCalled();
+    expect(storedPages()).toHaveLength(0);
+  });
+
+  it.each([
+    "/?role=director&sort=oldest",
+    "/?role=director,chief",
+    "/?role=director&role=vice-president",
+    "/?role=director&page=2",
+    "/?role=director&shell=0",
+    `/?q=${"a".repeat(81)}`,
+    "/?age=7",
+  ])("renders %s fresh every time and stores nothing", async (path) => {
+    const site = edge(indexHtml);
+
+    const first = await site.get(`${ORIGIN}${path}`);
+    await site.get(`${ORIGIN}${path}`);
+
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("private, no-store");
+    expect(first.headers.get("x-robots-tag")).toBe("noindex");
+    expect(storedPages()).toHaveLength(0);
+    expect(site.reads.counted).toBe(2);
+  });
+
+  it.each([{ cookie: "session=abc" }, { authorization: "Bearer abc" }])(
+    "never stores a filtered page for %o and marks a hit private",
+    async (credentials) => {
+      const site = edge(indexHtml);
+
+      const personalMiss = await site.get(
+        `${ORIGIN}/?role=director`,
+        credentials
+      );
+
+      expect(personalMiss.headers.get("cache-control")).toBe(
+        "private, no-store"
+      );
+      expect(storedPages()).toHaveLength(0);
+
+      const shared = await site.get(`${ORIGIN}/?role=director`);
+
+      const personalHit = await site.get(
+        `${ORIGIN}/?role=director`,
+        credentials
+      );
+
+      expect(personalHit.html).toBe(shared.html);
+      expect(personalHit.headers.get("cache-control")).toBe(
+        "private, no-store"
+      );
+      expect(site.backendCredentials.every((sent) => !sent)).toBe(true);
+    }
+  );
+
+  it.each([
+    ["/?role=director", "/?role=vice-president"],
+    ["/?q=absent", "/?q=Absent"],
+    ["/?role=", "/"],
+    ["/?age=30", "/?age=30&sort=newest"],
+    ["/?pay=200000", "/?pay=200000&currency=cad"],
+  ])("keeps %s and %s in separate entries", async (left, right) => {
+    const site = edge(indexHtml);
+
+    const first = await site.get(`${ORIGIN}${left}`);
+    const second = await site.get(`${ORIGIN}${right}`);
+
+    expect(second.html).not.toBe(first.html);
+    expect(storedPages()).toHaveLength(2);
+  });
+});
+
 describe("per-viewer requests", () => {
   it.each([{ cookie: "session=abc" }, { authorization: "Bearer abc" }])(
     "never stores a page rendered for a request with %o",
@@ -858,7 +1006,9 @@ describe("sitemap reads", () => {
     const { html } = await site.get(`${ORIGIN}/sitemap.xml`);
 
     expect(site.calls.backend).toBe(1);
-    expect(html.match(/\/jobs\//gu)).toHaveLength(sitemapRows.length);
+    expect(html.match(/\/companies\//gu)).toHaveLength(1);
+    expect(html).toContain("/roles/");
+    expect(html).not.toContain("/jobs/");
     expect(publicJobs).not.toHaveBeenCalled();
   });
 });
@@ -888,6 +1038,46 @@ describe("board stats", () => {
     expect(page.status).toBe(404);
     expect(page.headers.get("x-robots-tag")).toContain("noindex");
   });
+
+  effectIt.effect.prop(
+    "stores every internal entry under a path no page request reaches",
+    {
+      visits: Schema.NonEmptyArray(
+        Schema.Literals([
+          "/",
+          "/?role=director",
+          "/?role=vice-president",
+          "/pricing",
+          "/about",
+          "/board-stats",
+          "/companies/acme-robotics",
+        ])
+      ).check(Schema.isMaxLength(3)),
+    },
+    ({ visits }) =>
+      Effect.promise(async () => {
+        stored.clear();
+        const site = edge(indexHtml);
+
+        await Promise.all(
+          ["/?role=director", ...visits].map(
+            async (path) => await site.get(`${ORIGIN}${path}`)
+          )
+        );
+
+        const internal = [...stored].flatMap(([key, response]) =>
+          (response.headers.get("content-type") ?? "").includes("html")
+            ? []
+            : [new URL(key).pathname]
+        );
+
+        expect(internal.length).toBeGreaterThan(0);
+        expect(
+          internal.filter((path) => edgeRouteOf(path) === "public")
+        ).toStrictEqual([]);
+      }),
+    { arbitrary: { runs: 25 } }
+  );
 
   it("caches nothing when the backend is down", async () => {
     await edge(indexHtml, { backendStatus: 503 }).get(

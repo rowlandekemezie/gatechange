@@ -63,8 +63,9 @@ const pages = {
       {
         heading: "Product analytics",
         paragraphs: [
-          "The board collects product analytics with PostHog, such as page views, searches, filter changes and clicks on Apply, to learn which features help. Analytics are cookieless: no analytics cookie or browser storage is set, and each visit gets a new random identifier.",
-          "There are no session recordings and no capture of what you type; a search is counted by its length, not its text. When you are signed in, events carry your internal account identifier, never your email address. Events pass through this site, so your network address is not sent to PostHog. Browsers that send Do Not Track or Global Privacy Control are not tracked.",
+          "The board collects product analytics with PostHog, such as page views, searches, filter changes and clicks on Apply, to learn which features help. These browser analytics run only when you visit from the United States, or from Canada outside Quebec, as placed by your network address; anywhere else the page sends no analytics from your browser. Analytics set no cookie. Two random identifiers, one for the visitor and one for the session, and the time of the last event are kept in your browser's session storage for that tab, so a reload stays one visit. Session storage lasts as long as the tab does, so a tab you open fresh gets new identifiers, and signing out starts new ones. Events also carry the device type, browser and operating system, read from your browser's user agent.",
+          "There are no session recordings and no capture of what you type; a search is counted by its length, not its text. When you are signed in, events carry your internal account identifier, never your email address. Events pass through this site, so your network address is not sent to PostHog. Browsers that send Do Not Track or Global Privacy Control get no browser analytics.",
+          "The server also records a few account events in PostHog under your internal account identifier, wherever you are, without reading anything from your device: sign-up, sign-in and unsubscribing from email, which are skipped when your browser sends Do Not Track or Global Privacy Control, and the start of a Pro subscription, which is recorded in every case because it comes from the payment processor, not your browser.",
         ],
       },
       {
@@ -100,7 +101,7 @@ const pages = {
         heading: "Accounts and Pro",
         paragraphs: [
           "Browsing listings is public. Keep account sign-in links and agent tokens private, and use account features only for data you are entitled to manage. Do not try to access another person's tracker or bypass service limits.",
-          "Pro features and prices are described on the pricing page. Checkout shows the price and billing interval before payment. Review subscription status and cancellation through the account's billing controls. If you cancel, Pro stays on until the end of the period you paid for. A week that has started is not refunded unless you ask and we agree. Deleting a saved search is separate from cancelling a subscription.",
+          "Pro features and prices are described on the pricing page. Checkout shows the price and billing interval before payment. Review subscription status and cancellation through the account's billing controls. If you cancel, Pro stays on until the end of the period you paid for. A billing period that has started is not refunded unless you ask and we agree. Deleting a saved search is separate from cancelling a subscription.",
         ],
       },
       {

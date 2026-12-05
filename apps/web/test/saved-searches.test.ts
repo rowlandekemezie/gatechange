@@ -19,10 +19,7 @@ import {
 } from "../src/client/saved-searches/model.js";
 import { init, update } from "../src/client/saved-searches/update.js";
 import { edgeRouteOf } from "../src/edge-routes.js";
-import {
-  coverageNote,
-  searchLabel,
-} from "../src/features/saved-searches/view.js";
+import { searchLabel } from "../src/features/saved-searches/view.js";
 
 const saved = Schema.decodeSync(SavedSearch)({
   createdAt: 0,
@@ -76,11 +73,6 @@ describe("saved searches", () => {
     );
   });
 
-  it("names the covered sources without exposing term names", () => {
-    expect(coverageNote()).toContain("only list roles from Jobicy");
-    expect(coverageNote()).not.toMatch(/allowed|unstated|forbidden/iu);
-  });
-
   it("sends one save request even when the button is pressed twice", () => {
     const first = update(
       init().model,
@@ -99,9 +91,17 @@ describe("saved searches", () => {
   });
 
   it("explains a refused save and lets the member try again after a filter change", () => {
-    const refused = update(
+    const saving = update(
       init().model,
-      Message.CompletedSaveSearch({ outcome: "AtLimit" })
+      Message.ClickedSaveSearch({ filters: saved.filters })
+    ).model;
+
+    const refused = update(
+      saving,
+      Message.CompletedSaveSearch({
+        filters: saved.filters,
+        outcome: "AtLimit",
+      })
     ).model;
 
     expect(Schema.is(SaveState.Failed)(refused.save)).toBe(true);

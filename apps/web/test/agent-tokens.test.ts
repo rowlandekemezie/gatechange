@@ -145,6 +145,8 @@ const renderAccount = (
   );
 
 const unusedAuth = AuthClient.of({
+  answerConnect: () => Effect.die("unused auth"),
+  connectingClient: () => Effect.die("unused auth"),
   currentAccount: Effect.die("unused auth"),
   previewLink: () => Effect.die("unused auth"),
   requestLink: () => Effect.die("unused auth"),
@@ -534,7 +536,9 @@ for (const boundary of boundaries) {
           agentTokens: {
             ...after.agentTokens,
             active: true,
-            issue: IssueState.Issuing(),
+            issue: IssueState.Issuing({
+              generation: after.agentTokens.generation,
+            }),
             revoking: [laptop.id],
             tokens: TokensState.Loaded({ tokens: [laptop] }),
           },

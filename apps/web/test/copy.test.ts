@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { bandLabel, dayHeading, thousands } from "../src/client/board/copy.js";
+import {
+  bandLabel,
+  dayHeading,
+  statedPayLabel,
+  thousands,
+} from "../src/client/board/copy.js";
 
 const DAY_MILLIS = 86_400_000;
 
@@ -31,4 +36,24 @@ describe("pay copy", () => {
     expect(thousands(187_500)).toBe("187.5k");
     expect(thousands(150_000)).toBe("150k");
   });
+
+  it.each([
+    ["200k–250k USD / yearly", "200k–250k USD"],
+    ["180k–240k USD / annual", "180k–240k USD"],
+    ["150k USD / year", "150k USD"],
+    ["$150,000 per year", "$150,000"],
+    ["£90,000 per annum", "£90,000"],
+    ["$200k a year.", "$200k"],
+    ["$200k/yr", "$200k"],
+    ["CAD 160k, annually", "CAD 160k"],
+  ])("an annual figure %s reads as %s", (stated, label) => {
+    expect(statedPayLabel(stated)).toBe(label);
+  });
+
+  it.each(["70–95 USD / hour", "8k–10k EUR / month", "Competitive", "Annual"])(
+    "%s keeps its wording",
+    (stated) => {
+      expect(statedPayLabel(stated)).toBe(stated);
+    }
+  );
 });

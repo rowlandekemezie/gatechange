@@ -1,14 +1,12 @@
-import { companySlugOf } from "@rat-stack/core/contracts";
+import { companySlugOf, regionsOfGroup } from "@rat-stack/core/contracts";
 import type { SitemapJobValue } from "@rat-stack/core/contracts";
 import { Array, DateTime, Option, pipe } from "effect";
 
-import { regionsOfGroup } from "../client/board/filters.js";
 import { roleHubsWhere } from "../client/listing.js";
 import {
   companyRouter,
   InformationPage,
   informationRouter,
-  jobRouter,
   pricingRouter,
   roleRouter,
 } from "../client/route.js";
@@ -76,9 +74,6 @@ export const sitemapXml = (origin: string, jobs: readonly SitemapJobValue[]) =>
     urlEntry(origin, pricingRouter(), Option.none()),
     ...InformationPage.literals.map((page) =>
       urlEntry(origin, informationRouter(page), Option.none())
-    ),
-    ...jobs.map((job) =>
-      urlEntry(origin, jobRouter({ id: job.id }), Option.some(job.firstSeenAt))
     ),
     ...companyEntries(origin, jobs),
     ...roleEntries(origin, jobs),

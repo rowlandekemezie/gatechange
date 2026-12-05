@@ -353,8 +353,11 @@ describe("enrichListing", () => {
                 BillingStore.of({
                   accountOfCustomer: () => Effect.die("unused"),
                   applySubscription: () => Effect.die("unused"),
+                  claimCheckout: () => Effect.die("unused"),
                   customerOf: () => Effect.die("unused"),
                   linkCustomer: () => Effect.die("unused"),
+                  openCheckout: () => Effect.die("unused"),
+                  releaseCheckout: () => Effect.die("unused"),
                   subscriptionsOf: () => Effect.die("unused"),
                 })
               ),
@@ -2192,9 +2195,15 @@ describe("enrichListing", () => {
     "a defect in the guards records a final Malformed skip instead of failing the queue handler",
     () =>
       Effect.gen(function* guardDefect() {
+        const keyedText = new Set([boardJob.company, boardJob.title]);
+
         const normalize = vi
           .spyOn(String.prototype, "normalize")
-          .mockImplementation(() => {
+          .mockImplementation(function normalizeOrThrow(this: string) {
+            if (keyedText.has(this)) {
+              return this;
+            }
+
             throw new Error("guard defect");
           });
 
@@ -2331,8 +2340,11 @@ describe("enrichListing", () => {
                 BillingStore.of({
                   accountOfCustomer: () => Effect.die("unused"),
                   applySubscription: () => Effect.die("unused"),
+                  claimCheckout: () => Effect.die("unused"),
                   customerOf: () => Effect.die("unused"),
                   linkCustomer: () => Effect.die("unused"),
+                  openCheckout: () => Effect.die("unused"),
+                  releaseCheckout: () => Effect.die("unused"),
                   subscriptionsOf: () => Effect.die("unused"),
                 })
               ),

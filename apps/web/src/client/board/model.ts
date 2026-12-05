@@ -14,6 +14,7 @@ import { defineTaggedUnion } from "foldkit/schema";
 import { Model as AccountModel } from "../account/model.js";
 import { Model as AgentTokensModel } from "../agent-tokens/model.js";
 import { Model as BillingModel } from "../billing/model.js";
+import { Model as ConnectModel } from "../connect/model.js";
 import { Listing, ListingRoute } from "../listing.js";
 import { Route } from "../route.js";
 import { Model as SavedSearchesModel } from "../saved-searches/model.js";
@@ -118,6 +119,28 @@ export const ImportOffer = defineTaggedUnion({
 
 export type ImportOfferValue = typeof ImportOffer.Type;
 
+export const TrackerChange = defineTaggedUnion({
+  Note: { jobId: Schema.String, notes: Schema.String },
+  Track: { job: TrackOrMoveRequest },
+  Untrack: { jobId: Schema.String },
+});
+
+export type TrackerChangeValue = typeof TrackerChange.Type;
+
+export const TrackerWrite = defineTaggedUnion({
+  Change: { change: TrackerChange },
+  Import: {},
+});
+
+export type TrackerWriteValue = typeof TrackerWrite.Type;
+
+export const QueuedWrite = Schema.Struct({
+  revision: Schema.Finite,
+  write: TrackerWrite,
+});
+
+export type QueuedWriteValue = typeof QueuedWrite.Type;
+
 export const TrackerState = defineTaggedUnion({
   Local: {},
   Remote: {
@@ -126,6 +149,7 @@ export const TrackerState = defineTaggedUnion({
     loaded: Schema.Boolean,
     offer: ImportOffer,
     problem: Schema.Option(Schema.String),
+    writes: Schema.Array(QueuedWrite),
   },
 });
 
@@ -136,19 +160,13 @@ export type RemoteTrackerValue = Extract<
   { readonly _tag: "Remote" }
 >;
 
-export const TrackerChange = defineTaggedUnion({
-  Note: { jobId: Schema.String, notes: Schema.String },
-  Track: { job: TrackOrMoveRequest },
-  Untrack: { jobId: Schema.String },
-});
-
-export type TrackerChangeValue = typeof TrackerChange.Type;
-
 export const Model = Schema.Struct({
   account: AccountModel,
   agentTokens: AgentTokensModel,
   awaitingEcho: Schema.Array(Schema.String),
   billing: BillingModel,
+  connect: ConnectModel,
+  copied: Schema.Option(Schema.String),
   draftSearch: Schema.String,
   filters: Filters,
   filtersOpen: Schema.Boolean,

@@ -14,11 +14,9 @@ export const TokensState = defineTaggedUnion({
 export const IssueState = defineTaggedUnion({
   Idle: {},
   Issued: { secret: Schema.String },
-  Issuing: {},
+  Issuing: { generation: Schema.Finite },
   Refused: { problem: IssueProblem },
 });
-
-export type IssueStateValue = typeof IssueState.Type;
 
 export const Model = Schema.Struct({
   active: Schema.Boolean,

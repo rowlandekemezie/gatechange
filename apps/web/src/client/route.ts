@@ -1,8 +1,12 @@
 import {
+  ACCOUNT_PATH,
   currencies,
+  returnPathOf,
   RoleLevel,
   roleLevels,
   seniorities,
+  RegionGroup,
+  regionGroups,
 } from "@rat-stack/core/contracts";
 import {
   Array,
@@ -36,9 +40,8 @@ import {
   defaultFilters,
   Filters,
   inOrderOf,
-  RegionGroup,
-  regionGroups,
   salarySteps,
+  SEARCH_LENGTH,
   Sort,
 } from "./board/filters.js";
 import type { FiltersValue, PayFloorValue } from "./board/filters.js";
@@ -69,7 +72,8 @@ export const Route = defineRouteUnion({
   Account: { notice: AccountNotice },
   Board: { filters: Filters },
   Company: { slug: CompanySlug },
-  ConfirmSignIn: { token: Schema.String },
+  ConfirmSignIn: { next: Schema.String, token: Schema.String },
+  Connect: {},
   Information: { page: InformationPage },
   Job: { id: Schema.NonEmptyString },
   NotFound: {},
@@ -312,11 +316,31 @@ export const accountRouter = pipe(
   mapTo(Route.Account)
 );
 
+const ConfirmParams = Schema.Struct({
+  next: Schema.optionalKey(Schema.String),
+  token: Schema.String,
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({ next: Schema.String, token: Schema.String }),
+    SchemaTransformation.transform({
+      decode: ({ next, token }) => ({ next: returnPathOf(next), token }),
+      encode: ({ next, token }) =>
+        next === ACCOUNT_PATH ? { token } : { next, token },
+    })
+  )
+);
+
 export const confirmSignInRouter = pipe(
   literal("account"),
   slash(literal("confirm")),
-  query(Schema.Struct({ token: Schema.String })),
+  query(ConfirmParams),
   mapTo(Route.ConfirmSignIn)
+);
+
+export const connectRouter = pipe(
+  literal("account"),
+  slash(literal("connect")),
+  mapTo(Route.Connect)
 );
 
 export const pricingRouter = pipe(literal("pricing"), mapTo(Route.Pricing));
@@ -379,6 +403,7 @@ export const routeOfUrl = parseUrlWithFallback(
     pricingRouter,
     shortlistRouter,
     confirmSignInRouter,
+    connectRouter,
     accountRouter,
     boardRouter
   ),
@@ -387,12 +412,55 @@ export const routeOfUrl = parseUrlWithFallback(
 
 export const boardUrl = (filters: FiltersValue) => boardRouter({ filters });
 
+const isOneOf = (values: readonly (string | number)[]) => (raw: string) =>
+  Option.isSome(fromSlug(values)(raw));
+
+const isListOf = (values: readonly (string | number)[]) => (raw: string) =>
+  raw === "" || raw.split(",").every(isOneOf(values));
+
+const boardParamChecks: Readonly<
+  Record<keyof BoardQueryValue, (raw: string) => boolean>
+> = {
+  age: isOneOf(ageWindows),
+  currency: isOneOf(currencies),
+  level: isListOf(seniorities),
+  pay: isOneOf(salarySteps),
+  place: isListOf(regionGroups),
+  q: (raw) => raw.length <= SEARCH_LENGTH,
+  role: isListOf(roleLevels),
+  salary: (raw) => raw === SALARY_LISTED,
+  sort: isOneOf(Sort.literals),
+};
+
+const isBoardParam = (name: string): name is keyof BoardQueryValue =>
+  Object.hasOwn(boardParamChecks, name);
+
+export const cacheableBoardPathOf = (
+  search: URLSearchParams,
+  filters: FiltersValue
+): Option.Option<string> => {
+  const names = [...search.keys()];
+
+  const recognized =
+    names.length === new Set(names).size &&
+    [...search].every(
+      ([name, raw]) => isBoardParam(name) && boardParamChecks[name](raw)
+    );
+
+  const path = boardUrl(filters);
+
+  return recognized && path !== boardUrl(defaultFilters)
+    ? Option.some(path)
+    : Option.none();
+};
+
 export const canonicalPathOf = (route: RouteValue) =>
   Route.match<Option.Option<string>>(route, {
     Account: () => Option.none(),
     Board: ({ filters }) => Option.some(boardUrl(filters)),
     Company: ({ slug }) => Option.some(companyRouter({ slug })),
     ConfirmSignIn: () => Option.none(),
+    Connect: () => Option.none(),
     Information: ({ page }) => Option.some(informationRouter(page)),
     Job: ({ id }) => Option.some(jobRouter({ id })),
     NotFound: () => Option.none(),

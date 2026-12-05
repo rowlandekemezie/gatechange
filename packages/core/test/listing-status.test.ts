@@ -4,10 +4,14 @@ import * as Arbitrary from "effect/Arbitrary";
 
 import {
   arrivedLongOpen,
+  coverageRules,
   DAY_MILLIS,
   listingStatus,
   ListingStatus,
+  UNSEEN_RETENTION_MILLIS,
+  WINDOW_HOLD_MILLIS,
 } from "../src/index.js";
+import type { FeedCoverageValue } from "../src/index.js";
 
 const Offset = Schema.Int.check(
   Schema.isBetween({ maximum: 60 * DAY_MILLIS, minimum: 0 })
@@ -92,5 +96,85 @@ describe("listingStatus", () => {
           journey.indexOf(earlier)
         );
       })
+  );
+});
+
+const listedSighting = {
+  coverage: Schema.Literals(["Complete", "Window"]),
+  postedAt: Offset,
+  seenAfterPosting: Schema.Int.check(
+    Schema.isBetween({ maximum: 120 * DAY_MILLIS, minimum: 0 })
+  ),
+  viewedAfterSeen: Schema.Int.check(
+    Schema.isBetween({ maximum: DAY_MILLIS - 1, minimum: 1 })
+  ),
+};
+
+const latestDeparture = (
+  coverage: FeedCoverageValue,
+  {
+    lastSeenAt,
+    postedAt,
+  }: { readonly lastSeenAt: number; readonly postedAt: number }
+) =>
+  coverage === "Window"
+    ? Math.min(
+        Math.max(postedAt + WINDOW_HOLD_MILLIS, lastSeenAt + DAY_MILLIS),
+        lastSeenAt + UNSEEN_RETENTION_MILLIS
+      )
+    : lastSeenAt + UNSEEN_RETENTION_MILLIS;
+
+const SEEN = 400 * DAY_MILLIS;
+
+const sightingsThatBrokeValidThrough: readonly (readonly [
+  string,
+  FeedCoverageValue,
+  number,
+  number,
+])[] = [
+  ["a window role posted 29 days ago", "Window", SEEN - 29 * DAY_MILLIS, SEEN],
+  ["a window role posted 40 days ago", "Window", SEEN - 40 * DAY_MILLIS, SEEN],
+  [
+    "a company board role posted 90 days ago",
+    "Complete",
+    SEEN - 90 * DAY_MILLIS,
+    SEEN,
+  ],
+];
+
+describe("validThrough of a listed role", () => {
+  it.each(sightingsThatBrokeValidThrough)(
+    "%s and seen an hour ago is valid now and departs no earlier",
+    (_role, coverage, postedAt, lastSeenAt) => {
+      const now = lastSeenAt + DAY_MILLIS / 24;
+
+      const validThrough = coverageRules[coverage].validThrough({
+        lastSeenAt,
+        postedAt,
+      });
+
+      expect(validThrough).toBeGreaterThan(now);
+      expect(validThrough).toBeLessThanOrEqual(
+        latestDeparture(coverage, { lastSeenAt, postedAt })
+      );
+    }
+  );
+
+  it.prop(
+    "is in the future and never later than the role could depart once its feed stops listing it",
+    listedSighting,
+    ({ coverage, postedAt, seenAfterPosting, viewedAfterSeen }) => {
+      const lastSeenAt = postedAt + seenAfterPosting;
+
+      const validThrough = coverageRules[coverage].validThrough({
+        lastSeenAt,
+        postedAt,
+      });
+
+      expect(validThrough).toBeGreaterThan(lastSeenAt + viewedAfterSeen);
+      expect(validThrough).toBeLessThanOrEqual(
+        latestDeparture(coverage, { lastSeenAt, postedAt })
+      );
+    }
   );
 });

@@ -86,7 +86,10 @@ describe("account", () => {
     expect(
       step.commands.map(({ args, name }) => ({ args, name }))
     ).toStrictEqual([
-      { args: { email: "ada@example.com" }, name: "RequestLink" },
+      {
+        args: { email: "ada@example.com", returnPath: "/account" },
+        name: "RequestLink",
+      },
     ]);
     expect(step.model.signIn).toStrictEqual(
       SignInState.Sending({ email: "ada@example.com" })
@@ -174,7 +177,7 @@ describe("account", () => {
 
   it("opens the emailed confirm link as its own page that spends nothing on load", () => {
     expect(routeOfUrl(urlAt("/account/confirm?token=abc123"))).toStrictEqual(
-      Route.ConfirmSignIn({ token: "abc123" })
+      Route.ConfirmSignIn({ next: "/account", token: "abc123" })
     );
     expect(
       boardInit(flags, urlAt("/account/confirm?token=abc123")).commands?.map(
@@ -213,7 +216,7 @@ describe("account", () => {
 
         expect(replaced).toStrictEqual([[null, "", "/account/confirm"]]);
         expect(model.route).toStrictEqual(
-          Route.ConfirmSignIn({ token: "abc123" })
+          Route.ConfirmSignIn({ next: "/account", token: "abc123" })
         );
       })
   );
@@ -279,7 +282,10 @@ describe("signing in with GitHub", () => {
     expect(
       first.commands.map(({ args, name }) => ({ args, name }))
     ).toStrictEqual([
-      { args: { provider: "github" }, name: "StartSocialSignIn" },
+      {
+        args: { provider: "github", returnPath: "/account" },
+        name: "StartSocialSignIn",
+      },
     ]);
     expect(repeats.flatMap(({ commands }) => commands)).toStrictEqual([]);
   });
@@ -346,8 +352,10 @@ const browserPage = () => {
 };
 
 const started = (socialRedirect: Effect.Effect<string, Schema.SchemaError>) =>
-  StartSocialSignIn({ provider: "github" }).effect.pipe(
+  StartSocialSignIn({ provider: "github", returnPath: "/account" }).effect.pipe(
     Effect.provideService(AuthClient, {
+      answerConnect: () => Effect.die("unused auth"),
+      connectingClient: () => Effect.die("unused auth"),
       currentAccount: Effect.succeedNone,
       previewLink: () => Effect.succeed(LinkPreview.Unknown()),
       requestLink: () => Effect.succeed("Failed" as const),

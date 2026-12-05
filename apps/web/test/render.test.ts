@@ -1,5 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { SITE_NAME, SOURCE_REPOSITORY_URL } from "@rat-stack/core/contracts";
+import {
+  SITE_NAME,
+  SitemapJob,
+  SOURCE_REPOSITORY_URL,
+} from "@rat-stack/core/contracts";
 import type {
   JobDetailValue,
   JobPageValue,
@@ -519,6 +523,7 @@ const renderRemoteTracker = (jobs: readonly TrackedJobValue[]) =>
               loaded: true,
               offer: ImportOffer.None(),
               problem: Option.none(),
+              writes: [],
             }),
           },
         };
@@ -902,9 +907,6 @@ describe("sitemap", () => {
       xml.split("\n").find((line) => line.includes(`${ORIGIN}${path}</loc>`));
 
     expect(resighted).toBe(xml);
-    expect(entryOf(jobRouter({ id: greenhouse.id }))).toContain(
-      `<lastmod>${isoOf(greenhouse.firstSeenAt)}</lastmod>`
-    );
     expect(entryOf("/companies/acme-robotics")).toContain(
       `<lastmod>${isoOf(newer.firstSeenAt)}</lastmod>`
     );
@@ -915,7 +917,7 @@ describe("sitemap", () => {
     expect(entryOf("/about")).not.toContain("<lastmod>");
   });
 
-  it("lists the board, every job, every company, and each role page with roles", () => {
+  it("lists the board, every company, and each role page with roles, and no single job", () => {
     const jobs = [
       greenhouse,
       remotive,
@@ -933,7 +935,6 @@ describe("sitemap", () => {
       ...(["About", "Privacy", "Terms", "Contact"] as const).map((page) =>
         Route.Information({ page })
       ),
-      ...jobs.map((job) => Route.Job({ id: job.id })),
       Route.Company({ slug: "acme-robotics" }),
       Route.Company({ slug: "zeta-sons" }),
       Route.Role({ place: "RemoteCanada", role: "Director" }),
@@ -1368,4 +1369,30 @@ describe("share and install metadata", () => {
       manifest.icons.filter((icon) => !publicFiles.has(icon.src))
     ).toStrictEqual([]);
   });
+});
+
+describe("sitemap of any board", () => {
+  it.prop(
+    "never lists a single job page",
+    {
+      jobs: Schema.Array(
+        Schema.Struct({
+          ...SitemapJob.fields,
+          firstSeenAt: Schema.Int.check(
+            Schema.isBetween({ maximum: 4_102_444_800_000, minimum: 0 })
+          ),
+        })
+      ),
+    },
+    ({ jobs }) => {
+      const paths = [...sitemapXml(ORIGIN, jobs).matchAll(LOC)].map(
+        (match) => new URL(match.groups?.loc ?? "").pathname
+      );
+
+      expect(paths).toContain("/");
+      expect(paths.filter((path) => path.startsWith("/jobs/"))).toStrictEqual(
+        []
+      );
+    }
+  );
 });

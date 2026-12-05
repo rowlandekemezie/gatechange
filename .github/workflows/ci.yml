@@ -198,9 +198,12 @@ jobs:
             grep -q 'data-foldkit-app' "$RUNNER_TEMP/public-page.html"
             grep -q 'rel="canonical"' "$RUNNER_TEMP/public-page.html"
           done
-          curl --connect-timeout 10 --max-time 30 -fsS -D "$RUNNER_TEMP/filter-headers" -o /dev/null 'https://gatechange.dev/?age=30'
+          curl --connect-timeout 10 --max-time 30 -fsS -H 'Sec-GPC: 1' -D "$RUNNER_TEMP/filter-headers" -o /dev/null 'https://gatechange.dev/?age=30'
           grep -iq '^x-robots-tag:.*noindex' "$RUNNER_TEMP/filter-headers"
-          grep -iq '^cache-control:.*no-store' "$RUNNER_TEMP/filter-headers"
+          grep -iq '^cache-control:.*public.*s-maxage' "$RUNNER_TEMP/filter-headers"
+          curl --connect-timeout 10 --max-time 30 -fsS -D "$RUNNER_TEMP/odd-filter-headers" -o /dev/null 'https://gatechange.dev/?age=30&smoke=1'
+          grep -iq '^x-robots-tag:.*noindex' "$RUNNER_TEMP/odd-filter-headers"
+          grep -iq '^cache-control:.*no-store' "$RUNNER_TEMP/odd-filter-headers"
 
   preview:
     name: Deploy persistent preview

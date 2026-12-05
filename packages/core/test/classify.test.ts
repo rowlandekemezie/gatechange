@@ -271,3 +271,160 @@ describe("placement classification", () => {
     }
   );
 });
+
+const abroad = [
+  { cities: ["Buenos Aires"], code: "AR", country: "Argentina" },
+  { cities: ["São Paulo", "Rio de Janeiro"], code: "BR", country: "Brazil" },
+  { cities: ["Bogota", "Bogotá", "Medellín"], code: "CO", country: "Colombia" },
+  { cities: ["Berlin", "Munich", "Hamburg"], code: "DE", country: "Germany" },
+  { cities: ["Budapest"], code: "HU", country: "Hungary" },
+  { cities: ["Jakarta"], code: "ID", country: "Indonesia" },
+  { cities: ["Tel Aviv"], code: "IL", country: "Israel" },
+  {
+    cities: ["Hyderabad", "Bangalore", "Bengaluru", "Chennai", "Pune"],
+    code: "IN",
+    country: "India",
+  },
+  { cities: ["Reykjavik"], code: "IS", country: "Iceland" },
+  { cities: ["Tokyo", "Osaka"], code: "JP", country: "Japan" },
+  { cities: ["Vilnius", "Kaunas"], code: "LT", country: "Lithuania" },
+  { cities: ["Valletta"], code: "MT", country: "Malta" },
+  { cities: ["Lagos"], code: "NG", country: "Nigeria" },
+  { cities: ["Auckland", "Wellington"], code: "NZ", country: "New Zealand" },
+  { cities: ["Warsaw", "Kraków"], code: "PL", country: "Poland" },
+] as const;
+
+const northAmericanRegions: readonly RegionValue[] = [
+  "RemoteUnitedStates",
+  "RemoteCanada",
+  "RemoteNorthAmerica",
+  "UnitedStatesOnsite",
+  "CanadaOnsite",
+  "BritishColumbia",
+];
+
+const placeForms = {
+  city: ({ city }: Place) => city,
+  cityAndCode: ({ city, code }: Place) => `${city}, ${code}`,
+  cityAndCountry: ({ city, country }: Place) => `${city}, ${country}`,
+  cityOffice: ({ city, code }: Place) => `${city}, ${code} Office`,
+  country: ({ country }: Place) => country,
+  office: () => "Main Office",
+};
+
+interface Place {
+  readonly city: string;
+  readonly code: string;
+  readonly country: string;
+}
+
+const noises = {
+  none: (place: string) => place,
+  parens: (place: string) => `Remote (${place})`,
+  prefix: (place: string) => `Remote - ${place}`,
+  spaced: (place: string) => `  ${place.replace(", ", ",   ")}.`,
+};
+
+const casings = {
+  asIs: (text: string) => text,
+  lower: (text: string) => text.toLowerCase(),
+  upper: (text: string) => text.toUpperCase(),
+};
+
+const placeAbroad = {
+  casing: Schema.Literals(["asIs", "lower", "upper"]),
+  form: Schema.Literals([
+    "city",
+    "cityAndCode",
+    "cityAndCountry",
+    "cityOffice",
+    "country",
+    "office",
+  ]),
+  lever: Schema.Boolean,
+  noise: Schema.Literals(["none", "parens", "prefix", "spaced"]),
+  workplace: Schema.Literals(["Remote", "Unspecified", "Hybrid", "Onsite"]),
+};
+
+const placesAbroad: readonly Place[] = abroad.flatMap(
+  ({ cities, code, country }) => cities.map((city) => ({ city, code, country }))
+);
+
+const cityWithStateCodeTwin = {
+  casing: placeAbroad.casing,
+  noise: placeAbroad.noise,
+  place: Schema.Literals([
+    "Tirana, AL",
+    "Baku, AZ",
+    "Libreville, GA",
+    "Vientiane, LA",
+    "Casablanca, MA",
+    "Chisinau, MD",
+    "Podgorica, ME",
+    "Ulaanbaatar, MN",
+    "Niamey, NE",
+    "Khartoum, SD",
+    "Tunis, TN",
+  ]),
+  workplace: placeAbroad.workplace,
+};
+
+const placesFiledInNorthAmericaBefore = [
+  "Hyderabad",
+  "Hyderabad, IN",
+  "Chennai, TN",
+  "Berlin, DE",
+  "Bogota, CO",
+  "Buenos Aires, AR",
+  "Tel Aviv, IL",
+  "Jakarta, ID",
+  "Malta",
+  "Iceland",
+  "Budapest, HU",
+  "Vilnius Office",
+  "Kaunas Office",
+  "REMOTE (CET ±2)",
+];
+
+describe("a place outside North America", () => {
+  it.each(placesFiledInNorthAmericaBefore)(
+    "%s stays off every North American filter",
+    (text) => {
+      expect(classifyPlacement({ text, workplace: "Remote" }).region).toBe(
+        "Elsewhere"
+      );
+    }
+  );
+
+  it.prop(
+    "is never placed in North America, and a remote one is never read as open worldwide",
+    placeAbroad,
+    ({ casing, form, lever, noise, workplace }) => {
+      for (const place of placesAbroad) {
+        const text = casings[casing](noises[noise](placeForms[form](place)));
+
+        const { region } = classifyPlacement({
+          country: lever || form === "office" ? place.code : undefined,
+          text,
+          workplace,
+        });
+
+        expect(northAmericanRegions, text).not.toContain(region);
+        expect(region, text).toBe("Elsewhere");
+      }
+    }
+  );
+
+  it.prop(
+    "a city abroad whose country code is also a US state code is never placed in North America",
+    cityWithStateCodeTwin,
+    ({ casing, noise, place, workplace }) => {
+      const text = casings[casing](noises[noise](place));
+
+      expect(northAmericanRegions, text).not.toContain(
+        classifyPlacement({ text, workplace }).region
+      );
+    },
+    { fails: true }
+  );
+});

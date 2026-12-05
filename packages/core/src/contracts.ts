@@ -56,6 +56,10 @@ export {
   MAX_PAGE_SIZE,
   Region,
   RegionCount,
+  RegionGroup,
+  regionGroups,
+  regionsOfGroup,
+  regionsOfSelection,
   HandsOn,
   RemotePolicy,
   RoleCount,
@@ -84,6 +88,7 @@ export type {
   ListedJobValue,
   ListingDetailsValue,
   ListingStatusValue,
+  RegionGroupValue,
   RegionValue,
   HandsOnValue,
   RemotePolicyValue,
@@ -98,6 +103,9 @@ export {
   Account,
   AccountId,
   MAGIC_LINK_TTL_MINUTES,
+  ACCOUNT_PATH,
+  returnPathOf,
+  SIGN_IN_EMAIL_CAPACITY_CODE,
   SignInOptions,
   SocialProvider,
 } from "./account.js";
@@ -134,7 +142,6 @@ export { Unauthorized } from "./unauthorized.js";
 
 export {
   DigestFrequency,
-  digestSourceLabels,
   INSTANT_SENDS_PER_MEMBER_PER_DAY,
   MAX_SAVED_SEARCHES,
   SavedSearch,
@@ -256,10 +263,11 @@ export {
 export const listJobsContract = defineContract("listJobs", {
   annotations: { idempotent: true, readOnly: true },
   description:
-    "List open engineering leadership roles, filtered by how many days ago they were posted, role level, region, and a text search. Company boards list long-open roles, so pass a large maxAgeDays to include them",
+    "List open engineering leadership roles, from engineering managers to VPs, filtered by how many days ago they were posted, role level, region, and a text search. RemoteUnitedStates and RemoteCanada also return RemoteNorthAmerica and RemoteGlobal roles, because those are open to people in either country. Every other region matches exactly. Each job reports its own region. An empty regions list returns every region. Company boards list long-open roles, so pass a large maxAgeDays to include them. Over MCP, sources whose terms forbid agent access are left out, so the website can show more roles",
   failure: JobStoreUnavailable,
   input: JobQuery,
   output: JobPage,
+  title: "List jobs",
 });
 
 export { CompanyJobs, COMPANY_LISTING_ROWS } from "./company-jobs.js";
@@ -278,10 +286,11 @@ export const companyJobsContract = defineContract("companyJobs", {
 export const boardStatsContract = defineContract("boardStats", {
   annotations: { idempotent: true, readOnly: true },
   description:
-    "Count active roles by region, level, region and level together, and the companies with the most open roles, and report the most recent ingest run and feed health",
+    "Count active roles by region, level, region and level together, and the companies with the most open roles, and report the most recent ingest run and feed health. Each count uses a role's exact region, so a listJobs search for RemoteUnitedStates or RemoteCanada can return more roles than that count. Over MCP, sources whose terms forbid agent access are left out",
   failure: JobStoreUnavailable,
   input: Schema.Struct({}),
   output: BoardStats,
+  title: "Board stats",
 });
 
 export const sitemapJobsContract = defineContract("sitemapJobs", {
@@ -296,10 +305,11 @@ export const sitemapJobsContract = defineContract("sitemapJobs", {
 export const getJobContract = defineContract("getJob", {
   annotations: { idempotent: true, readOnly: true },
   description:
-    "Fetch one listed role by its id, or nothing when its source removed it or it aged off the board",
+    "Fetch one listed role by its id, or nothing when its source removed it or it aged off the board. Over MCP, a role from a source whose terms forbid agent access also returns nothing",
   failure: JobStoreUnavailable,
   input: Schema.Struct({ id: Schema.NonEmptyString }),
   output: Schema.OptionFromNullOr(JobDetail),
+  title: "Get job",
 });
 
 export const accountContract = defineContract("account", {
@@ -323,10 +333,11 @@ const MemberStoreFailure = Schema.Union([Unauthorized, JobStoreUnavailable]);
 
 export const saveSearchContract = defineContract("saveSearch", {
   description:
-    "Save the signed-in member's board filters as a search that a weekly email digest reports new matches for",
+    "Save the signed-in member's board filters as a search that a weekly email digest reports new matches for. Regions widen the same way as in listJobs",
   failure: Schema.Union([Unauthorized, JobStoreUnavailable, SavedSearchLimit]),
   input: Schema.Struct({ filters: SearchFilters }),
   output: SavedSearch,
+  title: "Save search",
 });
 
 export const savedSearchesContract = defineContract("savedSearches", {
@@ -335,6 +346,7 @@ export const savedSearchesContract = defineContract("savedSearches", {
   failure: MemberStoreFailure,
   input: Schema.Struct({}),
   output: Schema.Array(SavedSearch),
+  title: "Saved searches",
 });
 
 export const deleteSearchContract = defineContract("deleteSearch", {
@@ -344,6 +356,7 @@ export const deleteSearchContract = defineContract("deleteSearch", {
   failure: MemberStoreFailure,
   input: Schema.Struct({ id: SavedSearchId }),
   output: Schema.Void,
+  title: "Delete saved search",
 });
 
 const TrackerFailure = Schema.Union([Unauthorized, JobStoreUnavailable]);
@@ -365,6 +378,7 @@ export const trackedJobsContract = defineContract("trackedJobs", {
   failure: TrackerFailure,
   input: Schema.Struct({}),
   output: TrackedJobs,
+  title: "Tracked jobs",
 });
 
 export const trackJobContract = defineContract("trackJob", {
@@ -374,6 +388,7 @@ export const trackJobContract = defineContract("trackJob", {
   failure: TrackerAddFailure,
   input: TrackOrMoveRequest,
   output: TrackedJobs,
+  title: "Track job",
 });
 
 export const importShortlistContract = defineContract("importShortlist", {
@@ -396,6 +411,7 @@ export const noteTrackedJobContract = defineContract("noteTrackedJob", {
   ]),
   input: Schema.Struct({ ...TrackedJobKey.fields, notes: Notes }),
   output: TrackedJobs,
+  title: "Note on tracked job",
 });
 
 export const untrackJobContract = defineContract("untrackJob", {
@@ -405,6 +421,7 @@ export const untrackJobContract = defineContract("untrackJob", {
   failure: TrackerFailure,
   input: TrackedJobKey,
   output: TrackedJobs,
+  title: "Untrack job",
 });
 
 const BillingLink = Schema.Struct({ url: Schema.NonEmptyString });

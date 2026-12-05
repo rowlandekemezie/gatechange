@@ -27,7 +27,7 @@ const member = Schema.decodeSync(Account)({
 });
 
 const filters: SearchFiltersValue = {
-  regions: ["RemoteCanada"],
+  regions: ["BritishColumbia"],
   roles: ["Director"],
   search: "platform",
 };
@@ -50,7 +50,7 @@ const storeWith = (
         }),
       dueRecipients: () => Effect.die("unused"),
       instantAlertsOf: () => Effect.die("unused"),
-      jobsSeenSince: () => Effect.die("unused"),
+      jobsSeenBetween: () => Effect.die("unused"),
       markSent: () => Effect.die("unused"),
       releaseDigest: () => Effect.die("unused"),
       saveSearch: (owner, searchFilters, createdAt) =>
@@ -77,6 +77,7 @@ const storeWith = (
         ),
       sendsSince: () => Effect.die("unused"),
       setInstantAlerts: () => Effect.die("unused"),
+      settledUntil: () => Effect.die("unused"),
       unsubscribe: () => Effect.die("unused"),
     })
   );

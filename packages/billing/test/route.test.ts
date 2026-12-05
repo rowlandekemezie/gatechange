@@ -60,6 +60,7 @@ const makeStore = () => {
 
         return true;
       }),
+    claimCheckout: () => Effect.die("unused"),
     customerOf: (account) =>
       Effect.sync(() => Option.fromNullishOr(customers.get(account))),
     linkCustomer: (account, customer) =>
@@ -68,6 +69,8 @@ const makeStore = () => {
           customers.set(account, customer);
         }
       }),
+    openCheckout: () => Effect.die("unused"),
+    releaseCheckout: () => Effect.die("unused"),
     subscriptionsOf: (account) =>
       Effect.sync(() =>
         [...rows.values()].filter((row) => row.account === account)

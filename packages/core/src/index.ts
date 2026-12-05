@@ -4,6 +4,10 @@ export {
   CurrentViewer,
   currentMember,
   MAGIC_LINK_TTL_MINUTES,
+  ACCOUNT_PATH,
+  PRICING_PATH,
+  returnPathOf,
+  SIGN_IN_EMAIL_CAPACITY_CODE,
   SignInOptions,
   SocialProvider,
   UNAUTHORIZED_MESSAGE,
@@ -26,6 +30,12 @@ export {
   secretHashOf,
 } from "./agent-token.js";
 
+export {
+  OAUTH_ACCESS_TOKEN_PREFIX,
+  OAUTH_REFRESH_TOKEN_PREFIX,
+  OAuthAccessTokens,
+} from "./oauth-access-tokens.js";
+
 export type {
   AgentTokenIdValue,
   AgentTokenValue,
@@ -36,8 +46,10 @@ export { AgentTokenLimit } from "./agent-token-limit.js";
 
 export {
   ANONYMOUS_MCP_CALLS_PER_MINUTE,
+  AUTHORIZATION_SERVER_METADATA_PATH,
   MCP_DISCOVERY_PATH,
   MCP_PATH,
+  PROTECTED_RESOURCE_METADATA_PATH,
   PUBLIC_READS_PER_MINUTE,
   TOKEN_MCP_CALLS_PER_MINUTE,
 } from "./agent-access.js";
@@ -54,6 +66,8 @@ export { DigestMailer } from "./digest-mailer.js";
 
 export { DigestMailerUnavailable } from "./digest-mailer-unavailable.js";
 
+export type { MailDeliveryValue } from "./digest-mailer-unavailable.js";
+
 export { SavedSearchLimit } from "./saved-search-limit.js";
 
 export { AlreadyPro } from "./already-pro.js";
@@ -68,10 +82,18 @@ export {
   applyBillingChange,
   Billing,
   BillingChange,
+  CHECKOUT_CLAIM_MILLIS,
+  CHECKOUT_OPEN_MILLIS,
   entitlementOfAccount,
 } from "./billing.js";
 
-export { BillingStore } from "./billing-store.js";
+export { BillingStore, CheckoutSlot } from "./billing-store.js";
+
+export type {
+  CheckoutClaim,
+  CheckoutSlotValue,
+  OpenedCheckout,
+} from "./billing-store.js";
 
 export { BillingFailure } from "./billing-errors.js";
 
@@ -81,6 +103,7 @@ export type {
   BillingChangeValue,
   BillingOutcome,
   CheckoutRequest,
+  CheckoutSession,
   SubscriptionChange,
 } from "./billing.js";
 
@@ -88,6 +111,7 @@ export {
   Entitlement,
   entitlementOf,
   EventVersion,
+  firstPeriodBelowPrice,
   FREE,
   FreeEntitlement,
   GRANTING_STATUSES,
@@ -118,12 +142,11 @@ export type {
 } from "./entitlement.js";
 
 export {
-  alertsAllowed,
   Cadence,
   dailySendsFor,
   DigestFrequency,
   digestFor,
-  digestSourceLabels,
+  emailable,
   INSTANT_SENDS_PER_MEMBER_PER_DAY,
   INSTANT_SHARE_OF_DAILY_SENDS,
   INSTANT_WINDOW_MILLIS,
@@ -361,7 +384,11 @@ export {
   MAX_PAGE_SIZE,
   Region,
   RegionCount,
+  RegionGroup,
+  regionGroups,
   regions,
+  regionsOfGroup,
+  regionsOfSelection,
   HandsOn,
   RemotePolicy,
   RoleCount,
@@ -397,6 +424,7 @@ export type {
   ListedJobValue,
   ListingDetailsValue,
   ListingStatusValue,
+  RegionGroupValue,
   RegionValue,
   HandsOnValue,
   RemotePolicyValue,

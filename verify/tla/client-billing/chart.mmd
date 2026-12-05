@@ -1,0 +1,49 @@
+---
+title: "Pro badge and checkout across sign-out"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: in
+    lg1: out
+    lg2: start
+  }
+  class lg0 blue
+  class lg1 purple
+  class lg2 tan
+  s0: Checking sign-in, Pricing link
+  s1: Signed in, plan loading
+  s2: Signed out, Pricing link
+  s3: Signed in, Upgrade button
+  s4: Signed in, Pro badge
+  s5: Signed in, Upgrade button, saving instant alerts
+  s6: Signed in, Pro badge, saving instant alerts
+  s7: Signed in, Upgrade button, opening Stripe
+  [*] --> s0
+  s0 --> s1: the sign-in check says signed in
+  s1 --> s2: you sign out
+  s1 --> s3: your plan arrives
+  s1 --> s4: your plan arrives
+  s3 --> s5: you toggle instant alerts
+  s3 --> s1: another account signs in
+  s3 --> s2: you sign out
+  s3 --> s7: you click a plan
+  s4 --> s1: another account signs in
+  s4 --> s6: you toggle instant alerts
+  s4 --> s2: you sign out
+  s5 --> s1: another account signs in
+  s5 --> s2: you sign out
+  s5 --> s3: your plan arrives or the instant alerts save fails
+  s6 --> s1: another account signs in
+  s6 --> s2: you sign out
+  s6 --> s4: your plan arrives or the instant alerts save fails
+  s7 --> s1: another account signs in
+  s7 --> s2: you sign out
+  s7 --> s3: checkout fails to start or you press Back from Stripe
+  class s0 tan
+  class s1 blue
+  class s2 purple
+  class s3 blue
+  class s4 blue
+  class s5 blue
+  class s6 blue
+  class s7 blue

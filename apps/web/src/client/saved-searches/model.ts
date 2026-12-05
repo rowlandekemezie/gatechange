@@ -1,8 +1,12 @@
-import { SavedSearch } from "@rat-stack/core/contracts";
+import {
+  regionGroups,
+  SavedSearch,
+  SearchFilters,
+} from "@rat-stack/core/contracts";
 import { Array, Option, pipe, Schema } from "effect";
 import { defineTaggedUnion } from "foldkit/schema";
 
-import { defaultFilters, queryOf, regionGroups } from "../board/filters.js";
+import { defaultFilters, queryOf } from "../board/filters.js";
 import type { FiltersValue } from "../board/filters.js";
 
 export const SearchesState = defineTaggedUnion({
@@ -16,13 +20,12 @@ export const SaveState = defineTaggedUnion({
   Failed: { message: Schema.String },
   Idle: {},
   Saved: {},
-  Saving: {},
+  Saving: { filters: SearchFilters },
 });
-
-export type SaveStateValue = typeof SaveState.Type;
 
 export const Model = Schema.Struct({
   deleting: Schema.Array(Schema.String),
+  revision: Schema.Finite,
   save: SaveState,
   searches: SearchesState,
 });

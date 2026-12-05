@@ -36,7 +36,7 @@ pnpm infra:deploy --stage prod
 
 Alchemy creates the D1 database and applies `packages/job-store/migrations/`, deploys `JobsBackend` with its cron trigger, builds the Foldkit site, and attaches `SITE_HOSTNAME` as a Worker custom domain.
 
-The board fills over the first few hours. Each cron run fetches up to 60 due feeds (`DEFAULT_FEEDS_PER_RUN` in `packages/core/src/feed.ts`), so the 813 feeds take about 14 runs.
+The board fills over the first few hours. Each cron run fetches up to 90 due feeds (`DEFAULT_FEEDS_PER_RUN` in `packages/core/src/feed.ts`), so the 1,116 feeds take about 13 runs.
 
 ## Production billing
 
@@ -45,10 +45,12 @@ Prod sells Pro by default, so the deploy also needs `PRO_PLANS`, a live Stripe k
 Pro is sold through Stripe. Production billing needs these settings:
 
 - `BILLING_ENABLED=true`.
-- `PRO_PLANS`, a JSON array with one entry per Stripe Price. Production sells one plan: `[{"plan":"Weekly","amountCents":500,"interval":"week"}]`.
+- `PRO_PLANS`, a JSON array with one entry per Stripe Price. Production sells Monthly at $7.99 with a $4.99 first month, and keeps the archived Weekly plan for its subscribers: `[{"plan":"Weekly","amountCents":500,"interval":"week","onSale":false},{"plan":"Monthly","amountCents":799,"interval":"month","firstPeriodCents":499}]`.
 - `STRIPE_RESTRICTED_KEY`, an `rk_live_` restricted key with write access to Checkout Sessions, Customers and the Customer portal only. The `prod` deploy refuses `BILLING_ENABLED` without it. Other stages accept only test keys.
 
-Never drop or reprice a plan that has subscribers. To change a price, add a plan with a new name and set `onSale` to `false` on the old one. Existing subscribers renew on the archived price and keep Pro. `.env.example` describes each variable in full.
+Never drop or reprice a plan that has subscribers. To change a price, add a plan with a new name and set `onSale` to `false` on the old one. Existing subscribers renew on the archived price and keep Pro.
+
+An optional `firstPeriodCents` sets the price of a plan's first billing period. It must be above 0 and below `amountCents`. The deploy makes a Stripe Coupon named `Pro<plan>FirstPeriodCoupon` for `amountCents - firstPeriodCents` off, once, and Checkout for that plan applies it. Stripe then bills the full price from the second period. The pricing page shows both prices. Changing `firstPeriodCents` replaces the coupon and does not change what current subscribers pay. Remove the field to end the offer. `.env.example` describes each variable in full.
 
 ## Persistent preview
 
@@ -106,7 +108,7 @@ Closing or merging a PR removes only its two native Previews through Alchemy, re
 
 The homepage, pricing, job, company, role and information pages render HTML at the edge using the same Foldkit program as the browser. The homepage preloads one bounded page of public listings. It does not forward a visitor's credentials to the backend. Account pages remain private and are never server-rendered or shared in the page cache.
 
-Filtered homepage URLs preserve the selected filters for sharing and browser history, but carry `noindex` and `private, no-store`. The unfiltered homepage and curated job/company/role pages remain the discovery paths. A sitemap fetch does not imply that Google or Bing has indexed its entries. Sitemap dates are omitted because a feed's last successful observation is not a content-change timestamp.
+Filtered homepage URLs preserve the selected filters for sharing and browser history, but carry `noindex` and `private, no-store`. The unfiltered homepage and curated job/company/role pages remain the discovery paths. The sitemap lists the homepage, static pages, company pages and role hubs, but not single jobs. Job pages last 30 days or less and hold only a title, company, location and outbound link, so the sitemap's 2,422 job URLs led Google to leave 3,496 of 3,514 discovered URLs uncrawled (Search Console, 2026-11-20). Crawlers still reach job pages through company and role links. A sitemap fetch does not imply that Google or Bing has indexed its entries. Each dated entry carries the first sighting of its newest listing, never a feed's last successful observation, because a re-sighting is not a content change.
 
 To measure indexing, use an owner-verified [Google Search Console](https://search.google.com/search-console) and [Bing Webmaster Tools](https://www.bing.com/webmasters/) property for the production origin. Submit `/sitemap.xml` and inspect the homepage, one current job, one company and one role URL. Check the rendered content, selected canonical and indexing status. Verify an arbitrary filtered homepage is excluded and preview remains excluded. Property verification requires access to the owner's search accounts; it is separate from deployment smoke tests.
 
@@ -114,7 +116,9 @@ Public `/about`, `/privacy`, `/terms` and `/contact` pages describe coverage, da
 
 ## Product analytics
 
-The board sends product events to PostHog through the `/ingest` proxy. Analytics stay off when the stage has no `POSTHOG_PROJECT_KEY`, and a browser that sends Do Not Track or Global Privacy Control sends nothing. Analytics set no cookie and store no id, so each page load gets a new random anonymous id.
+The board sends product events to PostHog through the `/ingest` proxy. Analytics stay off when the stage has no `POSTHOG_PROJECT_KEY`, and a browser that sends Do Not Track or Global Privacy Control sends nothing. Browser analytics run only where the web Worker adds the `posthog-key` meta tag, and it adds it only when Cloudflare's `request.cf` places the visitor in the US, or in Canada with a known region other than Quebec (`analyticsAllowedFor` in `apps/web/src/server/analytics.ts`). A request that sends `DNT: 1` or `Sec-GPC: 1` gets no tag either, which is how the deploy smoke test still sees the shared, edge-cached page. The EU, EEA, UK, Switzerland, Quebec, every other country and any unknown location get no tag, so the client never starts: no device reads, no storage, no events. The check uses the IP location, so a visitor on a VPN is placed where the VPN exits. A page that carries the tag is sent with `cache-control: private, max-age=0`, or keeps `private, no-store` when it already had it, so no shared proxy hands one visitor's tagged page to another; the Workers edge cache stores the page before the tag is added. Server-side events are sent whatever the location: `signup_completed`, `signin_completed` and `email_unsubscribed` skip requests that send DNT or GPC, `subscription_activated` comes from the Stripe webhook and is always sent, and `mcp_tool_called` and `digest_sent` use the fixed id `jobs-api`. Analytics set no cookie. The client keeps a random anonymous id and a `$session_id` in the tab's `sessionStorage` under `gatechange:analytics-visit`, so reloads and navigation in one tab stay one visit. A new `$session_id` starts after 30 idle minutes, checked on every event, and sign-out writes a new anonymous id and session id at once. Closing the tab ends it, and a new tab gets a new id, so anonymous ids count visits, not people, and dashboard labels say visits. Each event carries `$device_type`, `$browser` and `$os` parsed from the user agent, and hiding the tab after a page view sends one `$pageleave`, with the request started synchronously so it survives the page unloading, so PostHog Web analytics can measure session length and bounce. Events from before December 2026 have one session per page load.
+
+The client also stays off on any page that is not https, except on `localhost`, where local stages run over http, and for an automated renderer that seeds its random numbers, so every id it makes ends in `-772e-84d9-91a3b005d5fc`. Dashboards apply the same two exclusions in `SITE_SCOPE`, because events from before the client change stay in PostHog. To rename a managed insight, set `formerName` so `pnpm posthog:dashboards` renames it in place instead of adding a second tile.
 
 Browser events wait in memory until the session check answers, so a signed-in visitor's first page view carries the account id and an anonymous visitor's carries the random id. If the tab hides first, the events leave as anonymous, and `$identify` merges them if the session answer arrives while the page is still alive. A visitor who closes the tab before the session answer stays anonymous for that page load.
 
@@ -134,7 +138,6 @@ Properties never carry an email, a token, a search string, or a job title. Use c
 | `pricing_viewed` | browser | The pricing page is entered | none | `routeEvents`, `events.ts` |
 | `search_submitted` | browser | A search is submitted | `query_length` | `messageEvents`, `events.ts` |
 | `show_more` | browser | `ClickedLoadMore` | none | `messageEvents`, `events.ts` |
-| `signin_completed` | browser | A session appears after a signed-out state or on the confirm page | none | `sessionCalls`, `events.ts` |
 | `signup_started` | browser | The sign-in form is submitted or a social provider is chosen. Only counts while the form is on screen, so repeat presses during a sign-in in progress add nothing. A submit that fails the email format check still counts | `method` | `accountEvents`, `events.ts` |
 | `saved_search_created` | browser | `CompletedSaveSearch` with outcome `Saved` | none | `savedSearchEvents`, `events.ts` |
 | `instant_alerts_changed` | browser | `CompletedSetInstantAlerts`, the server-confirmed value | `enabled`: boolean | `billingEvents`, `events.ts` |
@@ -146,11 +149,28 @@ Properties never carry an email, a token, a search string, or a job title. Use c
 | `read_rate_limited` | browser | A `/rpc` request answers 429 in a real browser. One event per request | none | `checkedHttp`, `board/queries.ts` |
 | `mcp_tool_called` | server | An MCP `tools/call` completes | `tool` | `trackedMcpHttp`, `apps/api/src/worker.ts` |
 | `subscription_activated` | server | Stripe links a customer. Sent as the account, with a person profile | none | `stripeWebhook`, `apps/api/src/worker.ts` |
+| `signup_completed` | server | better-auth creates an account, from a magic link or a social callback. Sent as the account, with no person profile, unless the request carries `DNT: 1` or `Sec-GPC: 1` | `method`: `email`, `github`, `google` | `milestoneEvent`, `apps/api/src/analytics.ts` |
+| `signin_completed` | server | better-auth creates a session, for a new or a returning account. Same identity and privacy rules as `signup_completed` | `method` | `milestoneEvent`, `apps/api/src/analytics.ts` |
 | `digest_sent` | server | The digest cron sent at least one email. Sent as `jobs-api` | `count` | digest cron, `apps/api/src/worker.ts` |
 | `email_unsubscribed` | server | A `POST /unsubscribe` succeeds, unless the request carries `DNT: 1` or `Sec-GPC: 1`. Sent as the account, with no person profile. A repeat POST sends it again | none | `unsubscribe`, `apps/api/src/worker.ts` |
 
 Add a browser event to `AnalyticsEvent` and `eventNames` in `apps/web/src/client/analytics/events.ts`. Add a server event to `ServerEvent` in `apps/api/src/analytics.ts`, and honor `privacySignalled` when a browser made the request. To check events on a stage, use the `analytics-*` scenarios in the verify skill. They add a stub key in the browser and answer `/ingest` themselves, so no event reaches PostHog.
 
+## Sign-in email budget
+
+Sign-in links and digests share one Email Sending quota for the Cloudflare account. Cloudflare publishes no number for it. Its limits page says new accounts start on a conservative daily quota that changes with sending reputation, and it does not say when the quota resets. The 1,000 a day in this repo is an observed figure, so recheck it in the Cloudflare dashboard before you raise a budget.
+
+Production admits 900 sign-in links and 50 digests, and preview admits 10 and 5. These counters are separate and reset on different schedules: sign-in at midnight UTC, digests over a rolling 24 hours.
+
+To see when the budget runs out, search Workers Logs for these two messages:
+
+| Message | Meaning | Action |
+| --- | --- | --- |
+| `magic link site budget reached` | The app refused a send. The logged key names the budget: `magic-link-new:<date>` or `magic-link-global:<date>`. | Check for abuse in the `magic-link-global` row of `rateLimit`. Sign-in by email returns at midnight UTC. |
+| `magic link send failed` with `causeCode` `E_DAILY_LIMIT_EXCEEDED` | Cloudflare refused the send, so the real quota is below the budget. | Lower `MAGIC_LINK_DAILY_SEND_LIMIT`, or request a higher limit from Cloudflare. |
+
+Neither message pages anyone until you add a Workers Logs alert for it.
+
 ## Workers plan
 
-Workers Paid ($5 a month) is recommended. Workers Free limits each cron run to 50 subrequests and 10 ms of CPU, which is not enough to parse the default 60 job boards a run. On Free, deploy with `INGEST_FEEDS_PER_RUN=8` in `.env.local` (or the shell) so each run stays inside those limits.
+Workers Paid ($5 a month) is recommended. Workers Free limits each cron run to 50 subrequests and 10 ms of CPU, which is not enough to parse the default 90 job boards a run. On Free, deploy with `INGEST_FEEDS_PER_RUN=8` in `.env.local` (or the shell) so each run stays inside those limits.

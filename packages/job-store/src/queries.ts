@@ -33,8 +33,6 @@ import type { SqlStatement, SqlValue } from "./sql-executor.js";
 
 export const UPSERT_CHUNK = 40;
 
-export const FEED_STATE_LIMIT = 5000;
-
 export const placeholders = (count: number) =>
   Array.from({ length: count }, () => "?").join(", ");
 
@@ -207,7 +205,8 @@ export const listJobsStatement = (
     `${filtered.sql}
 SELECT ${rankedColumns}, ranked.departed_at,
   ${openedAt("COALESCE(history.first_seen_at, ranked.first_seen_at)")} AS opened_at,
-  COALESCE(history.reposts, 0) AS reposts
+  COALESCE(history.reposts, 0) AS reposts,
+  COUNT(*) OVER () AS total
 FROM ranked LEFT JOIN job_history AS history ON history.fingerprint = ranked.fingerprint
 WHERE duplicate_rank = 1
 ORDER BY ${order}
@@ -468,7 +467,7 @@ ON CONFLICT (id) DO UPDATE SET
     ]
   );
 
-export const sightingStatement = (job: Sighted, seenAt: number): SqlStatement =>
+const sightingStatement = (job: Sighted, seenAt: number): SqlStatement =>
   statement(
     `INSERT INTO job_history (fingerprint, first_seen_at, last_seen_at, last_seen_feed, sightings, reposts)
 VALUES (?, MIN(COALESCE((SELECT MIN(first_seen_at) FROM jobs WHERE fingerprint = ?), ?), ?), ?, ?, 1, 0)
@@ -562,7 +561,7 @@ ON CONFLICT (company_slug, fingerprint) DO UPDATE SET
     ]
   );
 
-export const intelSightingStatements = (
+const intelSightingStatements = (
   job: Sighted,
   seenAt: number
 ): readonly SqlStatement[] =>
@@ -571,6 +570,118 @@ export const intelSightingStatements = (
   )
     ? [reopenIntelStatement(job, seenAt), seenIntelStatement(job, seenAt)]
     : [];
+
+const asciiFingerprintOf = (job: Pick<JobValue, "company" | "title">) =>
+  `${job.company}|${job.title}`.toLowerCase().replaceAll(/[^a-z0-9|]+/gu, "");
+
+const noLiveSiblingOn = `NOT EXISTS (
+    SELECT 1 FROM jobs
+    WHERE fingerprint = ? AND departed_at IS NULL AND NOT (company = ? AND title = ?)
+  )`;
+
+const unstrippedPart = (text: string, noise: RegExp) =>
+  text.normalize("NFKC").toLowerCase().replaceAll(noise, "");
+
+const unstrippedFingerprintOf = (job: Pick<JobValue, "company" | "title">) =>
+  `${unstrippedPart(job.company, /[^\p{L}\p{M}\p{N}+#]+/gu)}|${unstrippedPart(job.title, /[^\p{L}\p{M}\p{N}+#|]+/gu)}`;
+
+const stintFold = {
+  orphanIsLater: `(excluded.stint_started_at > intel_history.stint_started_at
+    OR (excluded.stint_started_at = intel_history.stint_started_at AND excluded.last_seen_at > intel_history.last_seen_at))`,
+  orphanPreviousIsLater: `COALESCE(excluded.previous_ended_at, -1) > COALESCE(intel_history.previous_ended_at, -1)`,
+  overlaps: `(intel_history.stint_started_at <= excluded.last_seen_at
+    AND excluded.stint_started_at <= intel_history.last_seen_at
+    AND MAX(COALESCE(intel_history.previous_ended_at, -1), COALESCE(excluded.previous_ended_at, -1))
+      < MIN(intel_history.stint_started_at, excluded.stint_started_at))`,
+};
+
+const takesOrphanPrevious = `CASE
+    WHEN ${stintFold.overlaps} THEN ${stintFold.orphanPreviousIsLater}
+    ELSE ${stintFold.orphanIsLater}
+  END`;
+
+const rekeyFromStatements = (
+  job: Sighted,
+  previous: string,
+  current: string
+): readonly SqlStatement[] => {
+  const slug = Option.getOrElse(companySlugOf(job.company), () => "");
+  const sibling = [previous, job.company, job.title];
+
+  return [
+    statement(
+      `INSERT INTO job_history (fingerprint, first_seen_at, last_seen_at, last_seen_feed, sightings, reposts)
+SELECT ?, first_seen_at, last_seen_at, last_seen_feed, sightings, reposts
+FROM job_history
+WHERE fingerprint = ? AND ${noLiveSiblingOn}
+ON CONFLICT (fingerprint) DO UPDATE SET
+  first_seen_at = MIN(job_history.first_seen_at, excluded.first_seen_at),
+  last_seen_at = MAX(job_history.last_seen_at, excluded.last_seen_at),
+  last_seen_feed = CASE
+    WHEN job_history.last_seen_at < excluded.last_seen_at THEN excluded.last_seen_feed
+    WHEN job_history.last_seen_at = excluded.last_seen_at THEN MIN(job_history.last_seen_feed, excluded.last_seen_feed)
+    ELSE job_history.last_seen_feed
+  END,
+  sightings = MAX(job_history.sightings, excluded.sightings),
+  reposts = MAX(job_history.reposts, excluded.reposts)`,
+      [current, previous, ...sibling]
+    ),
+    statement(
+      `DELETE FROM job_history WHERE fingerprint = ? AND ${noLiveSiblingOn}`,
+      [previous, ...sibling]
+    ),
+    statement(
+      `INSERT INTO intel_history (company_slug, fingerprint, company, first_seen_at, stint_started_at, last_seen_at, last_seen_feed, reposts, previous_started_at, previous_ended_at)
+SELECT company_slug, ?, company, first_seen_at, stint_started_at, last_seen_at, last_seen_feed, reposts, previous_started_at, previous_ended_at
+FROM intel_history
+WHERE company_slug = ? AND fingerprint = ? AND ${noLiveSiblingOn}
+ON CONFLICT (company_slug, fingerprint) DO UPDATE SET
+  company = CASE
+    WHEN intel_history.last_seen_at < excluded.last_seen_at THEN excluded.company
+    ELSE intel_history.company
+  END,
+  first_seen_at = MIN(intel_history.first_seen_at, excluded.first_seen_at),
+  stint_started_at = CASE
+    WHEN ${stintFold.overlaps} THEN MIN(intel_history.stint_started_at, excluded.stint_started_at)
+    WHEN ${stintFold.orphanIsLater} THEN excluded.stint_started_at
+    ELSE intel_history.stint_started_at
+  END,
+  last_seen_at = MAX(intel_history.last_seen_at, excluded.last_seen_at),
+  last_seen_feed = CASE
+    WHEN intel_history.last_seen_at < excluded.last_seen_at THEN excluded.last_seen_feed
+    WHEN intel_history.last_seen_at = excluded.last_seen_at THEN MIN(intel_history.last_seen_feed, excluded.last_seen_feed)
+    ELSE intel_history.last_seen_feed
+  END,
+  reposts = MAX(intel_history.reposts, excluded.reposts),
+  previous_started_at = CASE WHEN ${takesOrphanPrevious} THEN excluded.previous_started_at ELSE intel_history.previous_started_at END,
+  previous_ended_at = CASE WHEN ${takesOrphanPrevious} THEN excluded.previous_ended_at ELSE intel_history.previous_ended_at END`,
+      [current, slug, previous, ...sibling]
+    ),
+    statement(
+      `DELETE FROM intel_history WHERE company_slug = ? AND fingerprint = ? AND ${noLiveSiblingOn}`,
+      [slug, previous, ...sibling]
+    ),
+  ];
+};
+
+const rekeyHistoryStatements = (job: Sighted): readonly SqlStatement[] => {
+  const current = fingerprintOf(job);
+
+  return [
+    ...new Set([asciiFingerprintOf(job), unstrippedFingerprintOf(job)]),
+  ].flatMap((previous) =>
+    previous === current ? [] : rekeyFromStatements(job, previous, current)
+  );
+};
+
+export const sightingStatements = (
+  job: Sighted,
+  seenAt: number
+): readonly SqlStatement[] => [
+  ...rekeyHistoryStatements(job),
+  sightingStatement(job, seenAt),
+  ...intelSightingStatements(job, seenAt),
+];
 
 export const historyStatement = (job: Pick<JobValue, "company" | "title">) =>
   statement(
@@ -643,8 +754,7 @@ ON CONFLICT (key) DO UPDATE SET
   );
 
 export const feedStatesStatement = statement(
-  `SELECT key, last_attempt_at, last_success_at, last_error, consecutive_failures
-FROM feeds ORDER BY key LIMIT ${FEED_STATE_LIMIT}`
+  "SELECT key, last_attempt_at, last_success_at, last_error, consecutive_failures FROM feeds"
 );
 
 export const claimIngestStatement = (startedAt: number, heldUntil: number) =>

@@ -8,6 +8,7 @@ import {
   freeAgentCapabilities,
   jobBoardContracts,
   JobStore,
+  OAuthAccessTokens,
   proAgentCapabilities,
   PostingFeeds,
   SavedSearchId,
@@ -23,10 +24,15 @@ import type {
   SourceNameValue,
   SubscriptionRecordValue,
 } from "@rat-stack/core";
-import { Effect, Layer, Option, Schema } from "effect";
+import { Array, Effect, Layer, Option, Schema } from "effect";
 import { HttpEffect, HttpRouter, HttpServerResponse } from "effect/http";
 
-import { mcpAppLayer, serveMcp, serveMcpDiscovery } from "../src/mcp.js";
+import {
+  mcpAppLayer,
+  serveMcp,
+  serveMcpDiscovery,
+  serveProtectedResourceMetadata,
+} from "../src/mcp.js";
 import { handleRoutes } from "../src/route.js";
 import { migratedDatabase, storeOn } from "./sqlite-job-store.js";
 
@@ -41,6 +47,10 @@ const PRO_SECRET = "jobs_pat_pro";
 const OTHER_PRO_SECRET = "jobs_pat_other_pro";
 
 const FREE_SECRET = "jobs_pat_free";
+
+const OAUTH_PRO = "jobs_oat_pro";
+
+const OAUTH_FREE = "jobs_oat_free";
 
 const accountOf = (id: string): AccountValue =>
   Schema.decodeSync(Account)({ email: `${id}@example.com`, id, name: id });
@@ -83,6 +93,12 @@ const job = (source: SourceNameValue, id: string): JobValue => ({
   title: "Director of Engineering",
   url: `https://jobs.example.org/${id}`,
 });
+
+const placed = (
+  source: SourceNameValue,
+  id: string,
+  region: JobValue["region"]
+): JobValue => ({ ...job(source, id), region, title: `Director ${id}` });
 
 const board = [job("Greenhouse", "g:1"), job("Remotive", "r:1")];
 
@@ -202,8 +218,11 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
         BillingStore.of({
           accountOfCustomer: unserved("accountOfCustomer"),
           applySubscription: unserved("applySubscription"),
+          claimCheckout: unserved("claimCheckout"),
           customerOf: unserved("customerOf"),
           linkCustomer: unserved("linkCustomer"),
+          openCheckout: unserved("openCheckout"),
+          releaseCheckout: unserved("releaseCheckout"),
           subscriptionsOf: (account) =>
             Effect.succeed(
               account === pro.id || account === otherPro.id
@@ -219,7 +238,7 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
           deleteSearch: unserved("deleteSearch"),
           dueRecipients: unserved("dueRecipients"),
           instantAlertsOf: unserved("instantAlertsOf"),
-          jobsSeenSince: unserved("jobsSeenSince"),
+          jobsSeenBetween: unserved("jobsSeenBetween"),
           markSent: unserved("markSent"),
           releaseDigest: unserved("releaseDigest"),
           saveSearch: (owner, filters, createdAt) => {
@@ -238,6 +257,7 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
           searchesOf: unserved("searchesOf"),
           sendsSince: unserved("sendsSince"),
           setInstantAlerts: unserved("setInstantAlerts"),
+          settledUntil: unserved("settledUntil"),
           unsubscribe: unserved("unsubscribe"),
         })
       ),
@@ -264,6 +284,23 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
       })
     );
 
+    const oauthHolders = new Map<string, AccountValue>([
+      [OAUTH_PRO, pro],
+      [OAUTH_FREE, free],
+    ]);
+
+    const oauth = Layer.succeed(
+      OAuthAccessTokens,
+      OAuthAccessTokens.of({
+        holderOf: (token, resource) =>
+          Effect.succeed(
+            resource === `${ORIGIN}/mcp`
+              ? Option.fromNullishOr(oauthHolders.get(token))
+              : Option.none()
+          ),
+      })
+    );
+
     const mcpHttp = yield* HttpRouter.toHttpEffect(mcpAppLayer(stores));
 
     const accountStore: AccountStore["Service"] = {
@@ -277,9 +314,10 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
         auth: Effect.succeed(HttpServerResponse.text("auth")),
         mcp: (request) =>
           serveMcp(mcpHttp)(request).pipe(
-            Effect.provide(Layer.mergeAll(tokens, stores))
+            Effect.provide(Layer.mergeAll(tokens, oauth, stores))
           ),
         mcpDiscovery: serveMcpDiscovery,
+        protectedResourceMetadata: serveProtectedResourceMetadata,
         rpc: () => Effect.succeed(HttpServerResponse.text("rpc")),
         stripeWebhook: () => Effect.succeed(HttpServerResponse.text("stripe")),
         unsubscribe: () =>
@@ -308,6 +346,8 @@ const fixtureWith = (boardStore?: Layer.Layer<JobStore>) =>
 const fixture = fixtureWith();
 
 type Send = Effect.Success<typeof fixture>["send"];
+
+const RESOURCE_CHALLENGE = `Bearer error="invalid_token", resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource"`;
 
 const MCP_HEADERS = {
   accept: "application/json, text/event-stream",
@@ -338,7 +378,18 @@ const ToolResult = Schema.Struct({
 });
 
 const ToolList = Schema.Struct({
-  tools: Schema.Array(Schema.Struct({ name: Schema.String })),
+  tools: Schema.Array(
+    Schema.Struct({
+      annotations: Schema.optional(
+        Schema.Struct({
+          destructiveHint: Schema.optional(Schema.Boolean),
+          readOnlyHint: Schema.optional(Schema.Boolean),
+          title: Schema.optional(Schema.String),
+        })
+      ),
+      name: Schema.String,
+    })
+  ),
 });
 
 const requestMeta = {
@@ -484,6 +535,32 @@ describe("board over MCP", () => {
           expect(tools.tools.map(({ name }) => name).toSorted()).toStrictEqual(
             agentCapabilities.map(({ contract }) => contract.name).toSorted()
           );
+
+          expect(
+            tools.tools
+              .filter(({ annotations }) => annotations?.title === undefined)
+              .map(({ name }) => name)
+          ).toStrictEqual([]);
+          expect(
+            tools.tools
+              .filter(({ annotations }) => annotations?.readOnlyHint === true)
+              .map(({ name }) => name)
+              .toSorted()
+          ).toStrictEqual([
+            "boardStats",
+            "getJob",
+            "listJobs",
+            "savedSearches",
+            "trackedJobs",
+          ]);
+          expect(
+            tools.tools
+              .filter(
+                ({ annotations }) => annotations?.destructiveHint === true
+              )
+              .map(({ name }) => name)
+              .toSorted()
+          ).toStrictEqual(["deleteSearch", "untrackJob"]);
 
           const called = yield* legacyRequest(
             "tools/call",
@@ -822,6 +899,111 @@ describe("board over MCP", () => {
       }).pipe(Effect.scoped)
   );
 
+  describe("region selection", () => {
+    const regionalBoard = [
+      placed("Greenhouse", "us", "RemoteUnitedStates"),
+      placed("Lever", "na", "RemoteNorthAmerica"),
+      placed("Ashby", "global", "RemoteGlobal"),
+      placed("Workable", "canada", "RemoteCanada"),
+      placed("Greenhouse", "onsite", "UnitedStatesOnsite"),
+      placed("Remotive", "forbidden", "RemoteGlobal"),
+    ];
+
+    const boardStore = () => {
+      const store = storeOn(migratedDatabase());
+
+      return JobStore.use((jobs) =>
+        Effect.forEach(
+          Object.entries(Array.groupBy(regionalBoard, ({ feed }) => feed)),
+          ([feed, rows]) => jobs.replaceFeed(feed, rows, NOW)
+        )
+      ).pipe(Effect.provide(store), Effect.as(store));
+    };
+
+    const Listed = Schema.Struct({
+      jobs: Schema.Array(Schema.Struct({ id: Schema.String })),
+      total: Schema.Int,
+    });
+
+    const listedIds = (send: Send, regions: readonly string[]) =>
+      client(send)
+        .tool("listJobs", { ...listQuery, regions: [...regions] })
+        .pipe(
+          Effect.flatMap(({ structuredContent }) =>
+            Schema.decodeUnknownEffect(Listed)(structuredContent)
+          ),
+          Effect.map(({ jobs, total }) => ({
+            ids: jobs.map(({ id }) => id).toSorted(),
+            total,
+          }))
+        );
+
+    it.effect(
+      "widens a remote country to the roles open across North America and worldwide, as the site does",
+      () =>
+        Effect.gen(function* remoteCountry() {
+          const store = yield* boardStore();
+          const { send } = yield* fixtureWith(store);
+
+          expect(yield* listedIds(send, ["RemoteUnitedStates"])).toStrictEqual({
+            ids: ["global", "na", "us"],
+            total: 3,
+          });
+          expect(yield* listedIds(send, ["RemoteCanada"])).toStrictEqual({
+            ids: ["canada", "global", "na"],
+            total: 3,
+          });
+        }).pipe(Effect.scoped)
+    );
+
+    it.effect("matches every region with no wider group exactly", () =>
+      Effect.gen(function* exactRegions() {
+        const store = yield* boardStore();
+        const { send } = yield* fixtureWith(store);
+
+        expect(yield* listedIds(send, ["RemoteNorthAmerica"])).toStrictEqual({
+          ids: ["na"],
+          total: 1,
+        });
+        expect(yield* listedIds(send, ["RemoteGlobal"])).toStrictEqual({
+          ids: ["global"],
+          total: 1,
+        });
+        expect(yield* listedIds(send, ["UnitedStatesOnsite"])).toStrictEqual({
+          ids: ["onsite"],
+          total: 1,
+        });
+      }).pipe(Effect.scoped)
+    );
+
+    it.effect("saves a remote country with the regions listJobs searched", () =>
+      Effect.gen(function* savedSelection() {
+        const { send } = yield* fixture;
+
+        const saved = yield* client(send, `Bearer ${PRO_SECRET}`).tool(
+          "saveSearch",
+          {
+            filters: {
+              regions: ["RemoteUnitedStates"],
+              roles: ["Director"],
+              search: "",
+            },
+          }
+        );
+
+        expect(saved.structuredContent).toMatchObject({
+          filters: {
+            regions: [
+              "RemoteUnitedStates",
+              "RemoteNorthAmerica",
+              "RemoteGlobal",
+            ],
+          },
+        });
+      }).pipe(Effect.scoped)
+    );
+  });
+
   it.effect("answers malformed tool input with the schema error", () =>
     Effect.gen(function* badInput() {
       const { listedSources, send } = yield* fixture;
@@ -992,25 +1174,20 @@ describe("board over MCP", () => {
         expect(textOf(result)).toBe(UNAUTHORIZED_MESSAGE);
         expect(anonymous.savedBy).toStrictEqual([]);
 
-        for (const [secret, status] of [
-          ["jobs_pat_revoked", 401],
-          [FREE_SECRET, 403],
-        ] as const) {
-          const refused = yield* legacyRequest(
-            "initialize",
-            {
-              capabilities: {},
-              clientInfo: { name: "test", version: "1" },
-              protocolVersion: "2025-11-25",
-            },
-            null,
-            1,
-            { authorization: `Bearer ${secret}` }
-          );
+        const refused = yield* legacyRequest(
+          "initialize",
+          {
+            capabilities: {},
+            clientInfo: { name: "test", version: "1" },
+            protocolVersion: "2025-11-25",
+          },
+          null,
+          1,
+          { authorization: "Bearer jobs_pat_revoked" }
+        );
 
-          expect(refused.status).toBe(status);
-          expect(refused.savedBy).toStrictEqual([]);
-        }
+        expect(refused.status).toBe(401);
+        expect(refused.savedBy).toStrictEqual([]);
       })
   );
 
@@ -1131,24 +1308,125 @@ describe("board over MCP", () => {
 
         expect(refused.status).toBe(401);
         expect(refused.headers.get("www-authenticate")).toBe(
-          'Bearer error="invalid_token"'
+          RESOURCE_CHALLENGE
         );
         expect(refused.message.error?.message).toContain("unknown or revoked");
       }).pipe(Effect.scoped)
   );
 
-  it.effect("refuses a token whose holder is no longer Pro with 403", () =>
-    Effect.gen(function* lapsed() {
-      const { send } = yield* fixture;
+  it.effect(
+    "serves the free tools to a token holder without Pro, over an agent token or OAuth",
+    () =>
+      Effect.gen(function* freeHolder() {
+        const { send } = yield* fixture;
 
-      const refused = yield* client(send, `Bearer ${FREE_SECRET}`).call(
-        "tools/list",
-        {}
-      );
+        for (const secret of [FREE_SECRET, OAUTH_FREE]) {
+          const listed = yield* client(send, `Bearer ${secret}`).tool(
+            "listJobs",
+            listQuery
+          );
 
-      expect(refused.status).toBe(403);
-      expect(refused.message.error?.message).toContain("Pro has ended");
-    }).pipe(Effect.scoped)
+          expect(listed.isError).toBe(false);
+          expect(JSON.stringify(listed.structuredContent)).toContain("g:1");
+        }
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "answers a Pro tool for a holder without Pro with a tool error naming Pro and the pricing page",
+    () =>
+      Effect.gen(function* freeHolderPro() {
+        const { savedBy, send } = yield* fixture;
+
+        for (const secret of [FREE_SECRET, OAUTH_FREE]) {
+          const holder = client(send, `Bearer ${secret}`);
+
+          for (const result of [
+            yield* holder.tool("saveSearch", {
+              filters: {
+                regions: ["RemoteCanada"],
+                roles: ["Director"],
+                search: "",
+              },
+            }),
+            yield* holder.tool("trackedJobs", {}),
+          ]) {
+            expect(result.isError).toBe(true);
+            expect(textOf(result)).toContain("Gate Change Pro");
+            expect(textOf(result)).toContain(`${ORIGIN}/pricing`);
+            expect(textOf(result)).not.toBe(UNAUTHORIZED_MESSAGE);
+          }
+        }
+
+        expect(savedBy).toStrictEqual([]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "takes a Pro member from an OAuth access token, the same as an agent token",
+    () =>
+      Effect.gen(function* oauthMember() {
+        const { savedBy, send } = yield* fixture;
+
+        const result = yield* client(send, `Bearer ${OAUTH_PRO}`).tool(
+          "saveSearch",
+          {
+            filters: {
+              regions: ["RemoteCanada"],
+              roles: ["Director"],
+              search: "",
+            },
+          }
+        );
+
+        expect(result.isError).toBe(false);
+        expect(savedBy).toStrictEqual(["user_pro"]);
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "refuses an unknown or expired OAuth token with 401 pointing at the resource metadata",
+    () =>
+      Effect.gen(function* oauthUnknown() {
+        const { send } = yield* fixture;
+
+        const refused = yield* client(send, "Bearer jobs_oat_expired").call(
+          "tools/list",
+          {}
+        );
+
+        expect(refused.status).toBe(401);
+        expect(refused.headers.get("www-authenticate")).toBe(
+          RESOURCE_CHALLENGE
+        );
+        expect(refused.message.error?.message).toContain(
+          "unknown, expired or revoked"
+        );
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "publishes protected resource metadata naming the MCP endpoint and the authorization server",
+    () =>
+      Effect.gen(function* resourceMetadata() {
+        const { send } = yield* fixture;
+
+        for (const path of [
+          "/.well-known/oauth-protected-resource",
+          "/.well-known/oauth-protected-resource/mcp",
+        ]) {
+          const response = yield* send(path);
+
+          expect(response.status).toBe(200);
+          expect(JSON.parse(response.text)).toStrictEqual({
+            authorization_servers: [`${ORIGIN}/api/auth`],
+            bearer_methods_supported: ["header"],
+            resource: `${ORIGIN}/mcp`,
+            resource_name: "Gate Change",
+            scopes_supported: ["mcp", "offline_access"],
+          });
+        }
+      }).pipe(Effect.scoped)
   );
 
   it.effect(
@@ -1161,6 +1439,13 @@ describe("board over MCP", () => {
         const document = yield* Schema.decodeUnknownEffect(
           Schema.fromJsonString(
             Schema.Struct({
+              authentication: Schema.Struct({
+                oauth: Schema.Struct({
+                  authorizationServer: Schema.String,
+                  protectedResourceMetadata: Schema.String,
+                }),
+                scheme: Schema.String,
+              }),
               endpoint: Schema.String,
               protocolVersions: Schema.Array(Schema.String),
               rateLimits: Schema.Struct({
@@ -1193,6 +1478,89 @@ describe("board over MCP", () => {
             .map(({ name }) => name)
         ).toStrictEqual(["listJobs", "boardStats", "getJob"]);
         expect(document.tools).toHaveLength(10);
+        expect(document.authentication).toStrictEqual({
+          oauth: {
+            authorizationServer: `${ORIGIN}/api/auth`,
+            protectedResourceMetadata: `${ORIGIN}/.well-known/oauth-protected-resource`,
+          },
+          scheme: "bearer",
+        });
+      }).pipe(Effect.scoped)
+  );
+});
+
+const credentials = {
+  agentFree: { authorization: `Bearer ${FREE_SECRET}`, holdsPro: false },
+  agentPro: { authorization: `Bearer ${PRO_SECRET}`, holdsPro: true },
+  none: { authorization: undefined, holdsPro: false },
+  oauthFree: { authorization: `Bearer ${OAUTH_FREE}`, holdsPro: false },
+  oauthPro: { authorization: `Bearer ${OAUTH_PRO}`, holdsPro: true },
+} as const;
+
+const toolArguments = {
+  boardStats: {},
+  deleteSearch: { id: "s1" },
+  getJob: { id: "g:1" },
+  listJobs: listQuery,
+  noteTrackedJob: { jobId: "g:1", notes: "" },
+  saveSearch: {
+    filters: { regions: ["RemoteCanada"], roles: ["Director"], search: "" },
+  },
+  savedSearches: {},
+  trackJob: {
+    jobId: "g:1",
+    snapshot: { company: "Acme", location: "Remote", title: "VP", url: "" },
+    stage: "Saved",
+  },
+  trackedJobs: {},
+  untrackJob: { jobId: "g:1" },
+} satisfies Readonly<
+  Record<
+    (typeof agentCapabilities)[number]["contract"]["name"],
+    Schema.JsonObject
+  >
+>;
+
+const freeTools: ReadonlySet<string> = new Set([
+  "boardStats",
+  "getJob",
+  "listJobs",
+]);
+
+describe("tool access over MCP", () => {
+  it.effect.prop(
+    "a caller may call a tool exactly when the tool is free or the account is Pro",
+    {
+      credential: Schema.Literals([
+        "agentFree",
+        "agentPro",
+        "none",
+        "oauthFree",
+        "oauthPro",
+      ]),
+      tool: Schema.Literals(
+        agentCapabilities.map(({ contract }) => contract.name)
+      ),
+    },
+    ({ credential, tool }) =>
+      Effect.gen(function* toolAccess() {
+        const { send } = yield* fixture;
+        const { authorization, holdsPro } = credentials[credential];
+
+        const result = yield* client(send, authorization).tool(
+          tool,
+          toolArguments[tool]
+        );
+
+        const refused =
+          result.isError === true &&
+          [UNAUTHORIZED_MESSAGE, "Gate Change Pro"].some((refusal) =>
+            textOf(result).includes(refusal)
+          );
+
+        expect(refused, textOf(result)).toBe(
+          !(freeTools.has(tool) || holdsPro)
+        );
       }).pipe(Effect.scoped)
   );
 });

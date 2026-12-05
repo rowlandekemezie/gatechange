@@ -5,12 +5,14 @@ import {
   offSiteHref,
   roleLevels,
   seniorities,
+  regionGroups,
 } from "@rat-stack/core/contracts";
 import type {
   JobDetailValue,
   ListedJobValue,
   RoleLevelValue,
   CurrencyValue,
+  RegionGroupValue,
 } from "@rat-stack/core/contracts";
 import { Array, DateTime, Match, Option, pipe } from "effect";
 import type { Html, HtmlBuilder } from "foldkit/html";
@@ -30,6 +32,7 @@ import {
   roleHubTitle,
   seniorityChip,
   sourceLabel,
+  statedPayLabel,
   statusLabel,
   thousands,
 } from "../../client/board/copy.js";
@@ -37,14 +40,12 @@ import {
   ageWindows,
   hasProSelection,
   MORE_PAGE_SIZE,
-  regionGroups,
   salarySteps,
 } from "../../client/board/filters.js";
 import type {
   AgeWindowValue,
   FiltersValue,
   PayFloorValue,
-  RegionGroupValue,
 } from "../../client/board/filters.js";
 import { lineIcon, markButtons, stageOf } from "../../client/board/marks.js";
 import { Message } from "../../client/board/message.js";
@@ -59,6 +60,7 @@ import {
   roleRouter,
 } from "../../client/route.js";
 import { addServerCommandOf } from "../agent-tokens/view.js";
+import { connectAiHref } from "../connect-ai/view.js";
 import { pricingSummary } from "../pricing/view.js";
 import { saveSearchControl } from "../saved-searches/view.js";
 
@@ -530,9 +532,10 @@ export const boardAfterword = (
               h.p(
                 [],
                 [
-                  "Let your agent watch the board. Connect over MCP and ask Claude Code, Cursor or any MCP client which roles fit you. No key needed to start; Pro agent tokens get higher limits.",
+                  "Let your agent watch the board. Connect over MCP and ask Claude, ChatGPT, Cursor or any MCP client which roles fit you. No key needed to start; Pro agent tokens get higher limits.",
                 ]
               ),
+              h.p([], [h.a([h.Href(connectAiHref)], ["Connect your AI app"])]),
             ]
           ),
           h.pre(
@@ -555,7 +558,9 @@ const payTag = (
   pipe(
     Option.fromNullishOr(job.enrichment?.salary),
     Option.map(bandLabel),
-    Option.orElse(() => Option.fromNullishOr(job.salary)),
+    Option.orElse(() =>
+      Option.map(Option.fromNullishOr(job.salary), statedPayLabel)
+    ),
     Option.match({
       onNone: () => [],
       onSome: (pay) => [h.span([h.Class("job-pay")], [pay])],
@@ -614,7 +619,9 @@ const rolePay = (h: HtmlBuilder<MessageValue>, job: ListedJobValue) =>
     Option.fromNullishOr(job.enrichment?.salary),
     Option.map((band) => payFloor(band.currency, band.min)),
     Option.orElse(() =>
-      Option.map(Option.fromNullishOr(job.salary), statedFloor)
+      Option.map(Option.fromNullishOr(job.salary), (salary) =>
+        statedFloor(statedPayLabel(salary))
+      )
     ),
     Option.match({
       onNone: () => [],

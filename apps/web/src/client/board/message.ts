@@ -9,6 +9,7 @@ import {
   Seniority,
   Stage,
   TrackedJobs,
+  RegionGroup,
 } from "@rat-stack/core/contracts";
 import { Schema } from "effect";
 import { defineMessageUnion } from "foldkit/message";
@@ -18,9 +19,10 @@ import { Url } from "foldkit/url";
 import { Message as AccountMessage } from "../account/message.js";
 import { Message as AgentTokensMessage } from "../agent-tokens/message.js";
 import { Message as BillingMessage } from "../billing/message.js";
+import { Message as ConnectMessage } from "../connect/message.js";
 import { Listing, ListingRoute } from "../listing.js";
 import { Message as SavedSearchesMessage } from "../saved-searches/message.js";
-import { AgeWindow, RegionGroup, SalaryStep, Sort } from "./filters.js";
+import { AgeWindow, SalaryStep, Sort } from "./filters.js";
 import { MarkKind, Shortlist } from "./model.js";
 
 export const Message = defineMessageUnion({
@@ -33,6 +35,7 @@ export const Message = defineMessageUnion({
   ChangedUrl: { url: Url },
   ClickedAnySeniority: {},
   ClickedClearMark: { id: Schema.String },
+  ClickedCopy: { text: Schema.String },
   ClickedFilters: {},
   ClickedKeepShortlist: {},
   ClickedLink: { request: UrlRequest },
@@ -45,6 +48,7 @@ export const Message = defineMessageUnion({
   ClickedRetryJob: {},
   ClickedRetryListing: {},
   ClickedRetryTracker: {},
+  CompletedCopy: { text: Schema.String },
   CompletedForgetSignInToken: {},
   CompletedNavigation: {},
   CompletedReadShortlist: { marks: Shortlist },
@@ -55,6 +59,7 @@ export const Message = defineMessageUnion({
   },
   CompletedTrackAnalytics: {},
   CompletedWriteShortlist: {},
+  FailedCopy: {},
   FailedFetchIntel: { locked: Schema.Boolean, slug: Schema.String },
   FailedFetchJob: { id: Schema.String, message: Schema.String },
   FailedFetchJobs: { generation: Schema.Finite, message: Schema.String },
@@ -66,6 +71,7 @@ export const Message = defineMessageUnion({
   GotAccountMessage: { message: AccountMessage },
   GotAgentTokensMessage: { message: AgentTokensMessage },
   GotBillingMessage: { message: BillingMessage },
+  GotConnectMessage: { message: ConnectMessage },
   GotSavedSearchesMessage: { message: SavedSearchesMessage },
   SubmittedSearch: {},
   SucceededFetchIntel: { intel: CompanyIntel, slug: Schema.String },

@@ -116,7 +116,7 @@ SOFTWARE.
 
 ## opencode
 
-`packages/core/src/config-service.ts` follows <https://github.com/sst/opencode>, and the code-mode discovery ideas in `packages/capability` follow <https://github.com/anomalyco/opencode>. `PROVENANCE.md` names no revision for either. License text from `LICENSE` on the `dev` branch of each, which match.
+`packages/core/src/config-service.ts` follows <https://github.com/sst/opencode>. `PROVENANCE.md` names no revision. License text from `LICENSE` on its `dev` branch.
 
 ```text
 MIT License

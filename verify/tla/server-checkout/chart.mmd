@@ -1,0 +1,31 @@
+---
+title: "Buying Pro from two open tabs"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: free
+    lg1: pro
+  }
+  class lg0 tan
+  class lg1 blue
+  s0: Free, nothing paid
+  s1: Free, nothing paid, Stripe checkout opening
+  s2: Free, nothing paid, 1 Stripe checkout open
+  s3: Free, paid once, Stripe checkout paid
+  s4: Pro, paid once, Stripe checkout paid
+  s5: Pro, paid once
+  [*] --> s0
+  s0 --> s1: the member presses Upgrade in a tab
+  s1 --> s0: a claim outlives its one-minute hold or Stripe fails and the server frees the claim
+  s1 --> s2: Stripe opens the checkout the server claimed
+  s0 --> s2: Stripe opens the checkout the server claimed
+  s2 --> s0: the Stripe checkout expires
+  s2 --> s3: the member pays on the Stripe checkout page
+  s3 --> s4: Stripe tells the site about the payment
+  s4 --> s5: the Stripe checkout expires
+  class s0 tan
+  class s1 tan
+  class s2 tan
+  class s3 tan
+  class s4 blue
+  class s5 blue

@@ -2,12 +2,16 @@ import { describe, expect, it } from "@effect/vitest";
 import { toRpc } from "@rat-stack/capability/rpc";
 import { Effect, Layer, Option, Schema } from "effect";
 import { RpcTest } from "effect/rpc";
+import { TestClock } from "effect/testing";
 
 import {
   Account,
   AlertStore,
   Billing,
   BillingStore,
+  BillingUnavailable,
+  CHECKOUT_OPEN_MILLIS,
+  CheckoutSlot,
   CurrentViewer,
   entitlementOf,
   FREE,
@@ -21,6 +25,7 @@ import {
 } from "../src/index.js";
 import type {
   AccountIdValue,
+  CheckoutClaim,
   CheckoutRequest,
   PlanOfferValue,
   SubscriptionRecordValue,
@@ -54,11 +59,18 @@ const onSale: readonly PlanOfferValue[] = [
   { amountCents: 14_900, interval: "year", intervalCount: 1, plan: "Yearly" },
 ];
 
+interface CheckoutStart {
+  readonly claim: CheckoutClaim;
+  readonly expiresAt: number;
+  readonly url: string | null;
+}
+
 interface World {
   readonly checkouts: CheckoutRequest[];
   readonly created: string[];
   readonly customers: Map<AccountIdValue, string>;
   readonly instant: Set<AccountIdValue>;
+  readonly starts: Map<AccountIdValue, CheckoutStart>;
   readonly subscriptions: SubscriptionRecordValue[];
 }
 
@@ -67,8 +79,12 @@ const emptyWorld = (): World => ({
   created: [],
   customers: new Map(),
   instant: new Set(),
+  starts: new Map(),
   subscriptions: [],
 });
+
+const ownsStart = (world: World, claim: CheckoutClaim) =>
+  world.starts.get(claim.account)?.claim.startedAt === claim.startedAt;
 
 const unused = () => Effect.die("unused");
 
@@ -79,12 +95,54 @@ const layerOf = (world: World) =>
       BillingStore.of({
         accountOfCustomer: unused,
         applySubscription: unused,
+        claimCheckout: (claim) =>
+          Effect.sync(() => {
+            const held = world.starts.get(claim.account);
+
+            if (held === undefined || held.expiresAt <= claim.startedAt) {
+              world.starts.set(claim.account, {
+                claim,
+                expiresAt: claim.heldUntil,
+                url: null,
+              });
+
+              return CheckoutSlot.Claimed();
+            }
+
+            return held.url === null
+              ? CheckoutSlot.Opening()
+              : CheckoutSlot.Open({
+                  expiresAt: held.expiresAt,
+                  plan: held.claim.plan,
+                  url: held.url,
+                });
+          }),
         customerOf: (account) =>
           Effect.sync(() => Option.fromNullishOr(world.customers.get(account))),
         linkCustomer: (account, customer) =>
           Effect.sync(() => {
             if (!world.customers.has(account)) {
               world.customers.set(account, customer);
+            }
+          }),
+        openCheckout: (claim, opened) =>
+          Effect.sync(() => {
+            if (!ownsStart(world, claim)) {
+              return false;
+            }
+
+            world.starts.set(claim.account, {
+              claim,
+              expiresAt: opened.expiresAt,
+              url: opened.url,
+            });
+
+            return true;
+          }),
+        releaseCheckout: (claim) =>
+          Effect.sync(() => {
+            if (ownsStart(world, claim)) {
+              world.starts.delete(claim.account);
             }
           }),
         subscriptionsOf: (account) =>
@@ -100,7 +158,10 @@ const layerOf = (world: World) =>
           Effect.sync(() => {
             world.checkouts.push(request);
 
-            return "https://checkout.stripe.test/session";
+            return {
+              id: `cs_test_${world.checkouts.length}`,
+              url: `https://checkout.stripe.test/${world.checkouts.length}`,
+            };
           }),
         createCustomer: () =>
           Effect.gen(function* createCustomer() {
@@ -125,7 +186,7 @@ const layerOf = (world: World) =>
         dueRecipients: unused,
         instantAlertsOf: (account) =>
           Effect.sync(() => world.instant.has(account)),
-        jobsSeenSince: unused,
+        jobsSeenBetween: unused,
         markSent: unused,
         releaseDigest: unused,
         saveSearch: unused,
@@ -139,6 +200,7 @@ const layerOf = (world: World) =>
               world.instant.delete(account);
             }
           }),
+        settledUntil: unused,
         unsubscribe: unused,
       })
     )
@@ -263,9 +325,14 @@ describe("billing capabilities", () => {
         const client = yield* clientAs(member, world);
         const link = yield* client.startCheckout({ plan: "Quarterly" });
 
-        expect(link.url).toBe("https://checkout.stripe.test/session");
+        expect(link.url).toBe("https://checkout.stripe.test/1");
         expect(world.checkouts).toEqual([
-          { account: ada, customer: "cus_ada", plan: "Quarterly" },
+          {
+            account: ada,
+            customer: "cus_ada",
+            expiresAt: CHECKOUT_OPEN_MILLIS,
+            plan: "Quarterly",
+          },
         ]);
         expect(world.created).toEqual([]);
       })
@@ -304,6 +371,7 @@ describe("billing capabilities", () => {
         const client = yield* clientAs(member, world);
 
         yield* client.startCheckout({ plan: "Monthly" });
+        yield* TestClock.adjust(CHECKOUT_OPEN_MILLIS);
         yield* client.startCheckout({ plan: "Yearly" });
 
         expect(world.created).toEqual(["cus_1"]);
@@ -316,13 +384,13 @@ describe("billing capabilities", () => {
   );
 
   it.effect(
-    "sends two concurrent first checkouts to the one customer that won the link",
+    "sends two concurrent first checkouts to one session for the customer that won the link",
     () =>
       Effect.gen(function* doubleCheckout() {
         const world = emptyWorld();
         const client = yield* clientAs(member, world);
 
-        yield* Effect.all(
+        const [first, second] = yield* Effect.all(
           [
             client.startCheckout({ plan: "Monthly" }),
             client.startCheckout({ plan: "Monthly" }),
@@ -333,11 +401,71 @@ describe("billing capabilities", () => {
         const linked = world.customers.get(ada.id);
 
         expect(world.created).toHaveLength(2);
+        expect(second.url).toBe(first.url);
         expect(world.checkouts.map((request) => request.customer)).toEqual([
-          linked,
           linked,
         ]);
       })
+  );
+
+  it.effect(
+    "sends a second Upgrade on the same plan back to the checkout that is still open",
+    () =>
+      Effect.gen(function* sameSession() {
+        const world = emptyWorld();
+        const client = yield* clientAs(member, world);
+
+        const first = yield* client.startCheckout({ plan: "Monthly" });
+
+        yield* TestClock.adjust(CHECKOUT_OPEN_MILLIS - 1);
+
+        const second = yield* client.startCheckout({ plan: "Monthly" });
+
+        expect(second.url).toBe(first.url);
+        expect(world.checkouts).toHaveLength(1);
+      })
+  );
+
+  it.effect(
+    "refuses another plan while a checkout is open and names the open plan",
+    () =>
+      Effect.gen(function* otherPlan() {
+        const world = emptyWorld();
+        const client = yield* clientAs(member, world);
+
+        yield* client.startCheckout({ plan: "Monthly" });
+
+        const refused = yield* Effect.flip(
+          client.startCheckout({ plan: "Yearly" })
+        );
+
+        expect(refused).toEqual(
+          new BillingUnavailable({
+            message:
+              "Your Monthly checkout is still open. Choose Monthly to finish it, or choose Yearly in 35 minutes.",
+          })
+        );
+        expect(world.checkouts).toHaveLength(1);
+      })
+  );
+
+  it.effect("opens a fresh checkout once the open one has expired", () =>
+    Effect.gen(function* afterExpiry() {
+      const world = emptyWorld();
+      const client = yield* clientAs(member, world);
+
+      const first = yield* client.startCheckout({ plan: "Monthly" });
+
+      yield* TestClock.adjust(CHECKOUT_OPEN_MILLIS);
+
+      const second = yield* client.startCheckout({ plan: "Yearly" });
+
+      expect(second.url).not.toBe(first.url);
+      expect(world.checkouts.map((request) => request.plan)).toEqual([
+        "Monthly",
+        "Yearly",
+      ]);
+    })
   );
 
   it.effect(

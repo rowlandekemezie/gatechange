@@ -1,0 +1,34 @@
+---
+title: "Pro renewal shown on the account page as Stripe events arrive"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: free
+    lg1: pro
+  }
+  class lg0 tan
+  class lg1 blue
+  s0: No Pro yet
+  s1: Pro, shown as ending, events still arriving
+  s2: Pro, shown as renewing, events still arriving
+  s3: Pro ended, events still arriving
+  s4: Pro, shown as renewing, every event in
+  s5: Pro ended, every event in
+  [*] --> s0
+  s0 --> s1: Stripe sends "member cancelled"
+  s0 --> s2: Stripe sends "subscription started" or Stripe sends "member resumed, same second"
+  s0 --> s3: Stripe sends "subscription ended", same second
+  s1 --> s3: Stripe sends "subscription ended", same second
+  s1 --> s2: Stripe sends "member resumed, same second"
+  s2 --> s1: Stripe sends "member cancelled"
+  s2 --> s3: Stripe sends "subscription ended", same second
+  s1 --> s4: Stripe sends "member resumed, same second"
+  s2 --> s4: Stripe sends "subscription started" or Stripe sends "member cancelled"
+  s3 --> s5: Stripe sends "subscription started" or Stripe sends "member cancelled" or Stripe sends "member resumed, same second"
+  s4 --> s5: Stripe sends "subscription ended", same second
+  class s0 tan
+  class s1 blue
+  class s2 blue
+  class s3 blue
+  class s4 blue
+  class s5 blue

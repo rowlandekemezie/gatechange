@@ -19,8 +19,6 @@ export const PlansState = defineTaggedUnion({
   Loading: {},
 });
 
-export type PlansStateValue = typeof PlansState.Type;
-
 export const BillingAction = defineTaggedUnion({
   Idle: {},
   Problem: { message: Schema.String },
@@ -32,6 +30,7 @@ export type BillingActionValue = typeof BillingAction.Type;
 
 export const Model = Schema.Struct({
   action: BillingAction,
+  generation: Schema.Finite,
   membership: MembershipState,
   plans: PlansState,
   pollsLeft: Schema.Finite,

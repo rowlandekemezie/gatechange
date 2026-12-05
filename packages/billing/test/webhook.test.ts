@@ -20,6 +20,7 @@ import {
   billingChangeOf,
   PAST_DUE_GRACE_SECONDS,
   makeBilling,
+  priceBook,
   signatureHeader,
   signPayload,
   verifiedChange,
@@ -32,7 +33,13 @@ const payloads = Schema.decodeUnknownSync(Fixtures)(
   readFileSync(new URL("fixtures/pro-lifecycle.json", import.meta.url), "utf-8")
 ).map((event) => JSON.stringify(event));
 
-const [checkout = "", created = "", cancelled = ""] = payloads;
+const [
+  checkout = "",
+  created = "",
+  cancelled = "",
+  resumed = "",
+  deleted = "",
+] = payloads;
 
 const secret = Redacted.make("whsec_test_fixture_secret");
 
@@ -50,6 +57,7 @@ const sandbox: EventTerms = {
 const endpoint: StripeEndpoint = { ...sandbox, secret };
 
 const monthlyOnSale = {
+  couponId: Option.none(),
   offer: {
     amountCents: 1900,
     interval: "month",
@@ -73,6 +81,37 @@ const signed = (payload: string, at = NOW, key = secret) =>
 
 const changeOf = (payload: string, terms: EventTerms = sandbox) =>
   billingChangeOf(terms, payload);
+
+const rankOf = (payload: string) =>
+  Effect.map(changeOf(payload), (change) =>
+    Predicate.isTagged(change, "ApplySubscription")
+      ? change.subscription.version.rank
+      : null
+  );
+
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+
+type OddPreviousAttributes =
+  | null
+  | string
+  | readonly number[]
+  | Readonly<Record<string, string>>;
+
+const withPreviousAttributes = (
+  payload: string,
+  previous: OddPreviousAttributes
+) => {
+  const event = Schema.decodeUnknownSync(Schema.fromJsonString(JsonObject))(
+    payload
+  );
+
+  const data = Schema.decodeUnknownSync(JsonObject)(event.data);
+
+  return JSON.stringify({
+    ...event,
+    data: { ...data, previous_attributes: previous },
+  });
+};
 
 const ada = Schema.decodeSync(Account)({
   email: "ada@example.com",
@@ -305,6 +344,65 @@ describe("Stripe events to billing changes", () => {
   );
 
   it.effect(
+    "keeps Pro for an archived weekly price and grants the monthly plan whose first invoice was discounted",
+    () =>
+      Effect.gen(function* discountedMonthly() {
+        const book = priceBook([
+          {
+            couponId: Option.none(),
+            priceId: "price_sandbox_weekly",
+            setting: {
+              amountCents: 500,
+              interval: "week",
+              intervalCount: 1,
+              onSale: false,
+              plan: "Weekly",
+            },
+          },
+          {
+            couponId: Option.some("coupon_first_month"),
+            priceId: SANDBOX_MONTHLY,
+            setting: {
+              amountCents: 799,
+              firstPeriodCents: 499,
+              interval: "month",
+              intervalCount: 1,
+              onSale: true,
+              plan: "Monthly",
+            },
+          },
+        ]);
+
+        const terms: EventTerms = {
+          livemode: false,
+          prices: new Map(book.entitled),
+        };
+
+        const discounted = created.replaceAll(
+          '"discounts":[]',
+          '"discounts":["di_first_month"]'
+        );
+
+        const changes = yield* Effect.all([
+          changeOf(discounted, terms),
+          changeOf(
+            created.replaceAll(SANDBOX_MONTHLY, "price_sandbox_weekly"),
+            terms
+          ),
+        ]);
+
+        expect(discounted).toContain('"discounts":["di_first_month"]');
+        expect(
+          changes.map((change) =>
+            Predicate.isTagged(change, "ApplySubscription")
+              ? change.subscription.plan
+              : null
+          )
+        ).toEqual(["Monthly", "Weekly"]);
+      })
+  );
+
+  it.effect(
     "ignores a subscription whose only price is not one of this stage's Pro prices",
     () =>
       Effect.gen(function* foreignPrice() {
@@ -411,6 +509,40 @@ describe("Stripe events to billing changes", () => {
     })
   );
 
+  it.effect(
+    "ranks a resume above a plain update and below a deletion, as rows stored before resumes had ranks",
+    () =>
+      Effect.gen(function* ranks() {
+        const [update, resume, deletion] = [
+          yield* rankOf(cancelled),
+          yield* rankOf(resumed),
+          yield* rankOf(deleted),
+        ];
+
+        expect([update, deletion]).toEqual([1, 2]);
+        expect(resume).toBeGreaterThan(1);
+        expect(resume).toBeLessThan(2);
+      })
+  );
+
+  it.effect.each([
+    ["null", null],
+    ["a string", "cancel_at"],
+    ["a list", [1]],
+    [
+      "fields of the wrong type",
+      { cancel_at: "soon", cancel_at_period_end: "yes" },
+    ],
+  ] as const)(
+    "applies an update whose previous_attributes is %s as a plain update",
+    ([, previous]) =>
+      Effect.gen(function* odd() {
+        expect(yield* rankOf(withPreviousAttributes(resumed, previous))).toBe(
+          1
+        );
+      })
+  );
+
   it.effect("rejects a handled event whose object is not a subscription", () =>
     Effect.gen(function* malformed() {
       const broken = JSON.stringify({
@@ -429,10 +561,16 @@ describe("Stripe events to billing changes", () => {
 });
 
 describe("checkout session request", () => {
-  it("tags the session and the subscription with the member and bills their linked customer", () => {
+  it("tags the session and the subscription with the member, bills their linked customer and expires the session when its slot frees", () => {
     const request = checkoutSessionRequest(
-      { account: ada, customer: "cus_TestAda", plan: "Yearly" },
+      {
+        account: ada,
+        customer: "cus_TestAda",
+        expiresAt: 1_793_002_100_999,
+        plan: "Yearly",
+      },
       "price_yearly",
+      Option.none(),
       "https://jobs.example"
     );
 
@@ -440,6 +578,7 @@ describe("checkout session request", () => {
       cancel_url: "https://jobs.example/pricing",
       client_reference_id: "user_ada",
       customer: "cus_TestAda",
+      expires_at: 1_793_002_100,
       line_items: [{ price: "price_yearly", quantity: 1 }],
       managed_payments: { enabled: false },
       metadata: { account_id: "user_ada" },
@@ -480,7 +619,12 @@ describe("checkout session request", () => {
         });
 
         const failure = yield* billing
-          .checkout({ account: ada, customer: "cus_TestAda", plan: "Monthly" })
+          .checkout({
+            account: ada,
+            customer: "cus_TestAda",
+            expiresAt: 0,
+            plan: "Monthly",
+          })
           .pipe(
             Effect.flip,
             Effect.provide(
@@ -517,7 +661,8 @@ describe("checkout session request", () => {
         const entries: unknown[] = [];
 
         const billing = makeBilling({
-          createCheckout: () => Effect.succeed({ url: "https://pay.example" }),
+          createCheckout: () =>
+            Effect.succeed({ id: "cs_test_1", url: "https://pay.example" }),
           createCustomer: () =>
             Effect.fail(
               new InvalidRequestError({
