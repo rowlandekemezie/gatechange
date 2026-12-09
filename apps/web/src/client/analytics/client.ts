@@ -17,8 +17,8 @@ import {
   AnalyticsEvent,
   eventNames,
   propertiesOf,
-} from "./events.js";
-import type { AnalyticsCallValue, Properties } from "./events.js";
+} from "./calls.js";
+import type { AnalyticsCallValue, Properties } from "./calls.js";
 
 export const INGEST_BATCH_PATH = `${INGEST_PREFIX}/batch/`;
 
