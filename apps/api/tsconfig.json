@@ -6,6 +6,7 @@
       {
         "name": "@effect/language-service",
         "allowedUnstableApis": [
+          "@effect/vitest",
           "effect/ai/McpProtocol",
           "effect/ai/McpServer",
           "effect/http/FetchHttpClient",

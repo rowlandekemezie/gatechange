@@ -1,10 +1,10 @@
+import * as Stripe from "@alchemy.run/stripe";
 import {
   firstPeriodBelowPrice,
   INSTANT_SENDS_PER_MEMBER_PER_DAY,
   PlanOffer,
 } from "@rat-stack/core";
 import type { PlanOfferValue } from "@rat-stack/core";
-import * as Stripe from "alchemy/Stripe";
 import { Effect, Option, Schema } from "effect";
 
 import { BILLING_EVENTS, STRIPE_WEBHOOK_PATH } from "./webhook.js";

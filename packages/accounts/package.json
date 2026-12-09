@@ -27,10 +27,10 @@
     "@better-auth/oauth-provider": "1.7.10",
     "@rat-stack/core": "workspace:*",
     "better-auth": "1.7.10",
-    "effect": "4.0.0"
+    "effect": "4.2.1"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.0",
+    "@effect/vitest": "4.2.1",
     "@rat-stack/job-store": "workspace:*",
     "@types/node": "24.13.6",
     "typescript": "7.0.2",

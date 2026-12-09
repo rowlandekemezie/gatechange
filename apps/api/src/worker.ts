@@ -1,5 +1,7 @@
 import { BetterAuth } from "@alchemy.run/better-auth";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Stripe from "@alchemy.run/stripe";
 import {
   authOptions,
   authSecret,
@@ -60,10 +62,8 @@ import {
   JobsDatabase,
 } from "@rat-stack/job-store/d1";
 import { Stage } from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
 import * as Output from "alchemy/Output";
 import * as RuntimeContext from "alchemy/RuntimeContext";
-import * as Stripe from "alchemy/Stripe";
 import {
   Clock,
   Config,

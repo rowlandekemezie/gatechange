@@ -1,5 +1,5 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { JobStoreUnavailable } from "@rat-stack/core";
-import * as Cloudflare from "alchemy/Cloudflare";
 import * as RuntimeContext from "alchemy/RuntimeContext";
 import { Array, Effect, Layer, Schema, pipe } from "effect";
 

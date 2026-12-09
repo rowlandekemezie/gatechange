@@ -17,15 +17,15 @@
     "check": "pnpm run typecheck"
   },
   "dependencies": {
-    "@effect/platform-browser": "4.0.0",
+    "@effect/platform-browser": "4.2.1",
     "@rat-stack/capability": "workspace:*",
     "@rat-stack/core": "workspace:*",
-    "effect": "4.0.0",
-    "foldkit": "0.167.0"
+    "effect": "4.2.1",
+    "foldkit": "0.171.1"
   },
   "devDependencies": {
-    "@effect/vitest": "4.0.0",
-    "@foldkit/vite-plugin": "0.27.0",
+    "@effect/vitest": "4.2.1",
+    "@foldkit/vite-plugin": "0.29.1",
     "@types/node": "24.13.6",
     "typescript": "7.0.2",
     "vite": "8.0.7",

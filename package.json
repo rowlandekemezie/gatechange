@@ -34,10 +34,10 @@
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "0.86.1",
     "@effect/tsgo": "0.51.1",
-    "@foldkit/oxlint-plugin": "0.15.3",
+    "@foldkit/oxlint-plugin": "0.15.4",
     "@oxlint/plugins": "1.88.0",
     "@types/node": "24.13.6",
-    "effect": "4.0.0",
+    "effect": "4.2.1",
     "lefthook": "2.1.14",
     "oxfmt": "0.68.0",
     "oxlint": "1.88.0",

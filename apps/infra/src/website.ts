@@ -1,3 +1,4 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import JobsBackend from "@rat-stack/api/worker";
 import {
   ANONYMOUS_MCP_CALLS_PER_MINUTE,
@@ -8,7 +9,6 @@ import {
 } from "@rat-stack/core";
 import { ASSET_HEADERS } from "@rat-stack/web/edge-routes";
 import { Stage } from "alchemy";
-import * as Cloudflare from "alchemy/Cloudflare";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
