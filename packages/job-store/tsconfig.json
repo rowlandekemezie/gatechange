@@ -6,6 +6,7 @@
       {
         "name": "@effect/language-service",
         "allowedUnstableApis": [
+          "@effect/vitest",
           "effect/rpc/RpcTest",
           "effect/http/HttpRouter",
           "effect/rpc/RpcServer",

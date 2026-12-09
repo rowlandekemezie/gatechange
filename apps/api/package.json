@@ -15,7 +15,10 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@alchemy.run/better-auth": "2.0.0-beta.83",
+    "@alchemy.run/better-auth": "2.0.0-beta.88",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
+    "@alchemy.run/stripe": "2.0.0-beta.88",
     "@rat-stack/accounts": "workspace:*",
     "@rat-stack/billing": "workspace:*",
     "@rat-stack/capability": "workspace:*",
@@ -24,12 +27,12 @@
     "@rat-stack/job-enrichment": "workspace:*",
     "@rat-stack/job-sources": "workspace:*",
     "@rat-stack/job-store": "workspace:*",
-    "alchemy": "2.0.0-beta.83",
-    "effect": "4.0.0"
+    "alchemy": "2.0.0-beta.88",
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20260917.1",
-    "@effect/vitest": "4.0.0",
+    "@effect/vitest": "4.2.1",
     "@types/node": "24.13.6",
     "typescript": "7.0.2",
     "vitest": "5.0.3"

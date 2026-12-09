@@ -1,3 +1,4 @@
+import * as Stripe from "@alchemy.run/stripe";
 import {
   billingOff,
   makeBilling,
@@ -8,7 +9,6 @@ import {
 } from "@rat-stack/billing";
 import type { ProPlanSettingValue, StripeEndpoint } from "@rat-stack/billing";
 import * as RuntimeContext from "alchemy/RuntimeContext";
-import * as Stripe from "alchemy/Stripe";
 import { Effect, Option, Redacted } from "effect";
 
 const NO_ENDPOINT = Effect.succeed(Option.none<StripeEndpoint>());
