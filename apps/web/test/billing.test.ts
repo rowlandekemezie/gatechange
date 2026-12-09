@@ -34,7 +34,8 @@ import {
 } from "../src/client/board/update.js";
 import { boardUrl, Route, routeOfUrl } from "../src/client/route.js";
 import { edgeRouteOf } from "../src/edge-routes.js";
-import { firstPeriodOffer, savingOf } from "../src/features/pricing/view.js";
+import { firstPeriodOffer } from "../src/features/pricing/offer.js";
+import { savingOf } from "../src/features/pricing/view.js";
 
 const ORIGIN = "https://jobs.example";
 

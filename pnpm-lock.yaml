@@ -362,6 +362,9 @@ importers:
       '@effect/platform-browser':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1)
+      '@effect/ui':
+        specifier: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82
+        version: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.2.1)
       '@rat-stack/capability':
         specifier: workspace:*
         version: link:../../packages/capability
@@ -1208,6 +1211,12 @@ packages:
   '@effect/tsgo@0.51.1':
     resolution: {integrity: sha512-i6mA6cNah+0mkPdu8qZILCO3Pnd9kWo03/s82Ju+1DFhdL28HFagi+1PRGxqgq1uMaHziWQ+ciKvOmIoks2RdA==}
     hasBin: true
+
+  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82':
+    resolution: {tarball: https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82}
+    version: 0.0.0
+    peerDependencies:
+      effect: ^4.1.4
 
   '@effect/vitest@4.2.1':
     resolution: {integrity: sha512-7F/u/v1xbegPssiyTjGUzpFe2U0V/+jJ4I0KgPPjdc4HNHb35fDPJBWd57Ok8GdT2EDF9n8DIa6EHMcFCCFQfg==}
@@ -4297,6 +4306,10 @@ snapshots:
       '@effect/tsgo-linux-x64': 0.51.1
       '@effect/tsgo-win32-arm64': 0.51.1
       '@effect/tsgo-win32-x64': 0.51.1
+
+  '@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@9a74c82(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
 
   '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.0.3(@types/node@24.13.6)(vite@8.0.7(@types/node@24.13.6)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))':
     dependencies:

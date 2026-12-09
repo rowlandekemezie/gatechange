@@ -9,12 +9,14 @@ import type {
   TrackRequestValue,
   TrackOrMoveRequestValue,
 } from "@rat-stack/core/contracts";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 
 import { Analytics } from "../analytics/client.js";
 import { AnalyticsCall, AnalyticsEvent } from "../analytics/events.js";
+
+export { isRateLimited } from "./failure.js";
 
 const { group } = toRpcGroup(jobBoardContracts);
 
@@ -42,16 +44,6 @@ const checkedHttp = Layer.effect(
 
 const protocol = RpcClient.layerProtocolHttp({ url: "/rpc" }).pipe(
   Layer.provide([checkedHttp, RpcSerialization.layerJson])
-);
-
-export const isRateLimited = Schema.is(
-  Schema.Struct({
-    reason: Schema.Struct({
-      cause: Schema.Struct({
-        response: Schema.Struct({ status: Schema.Literal(429) }),
-      }),
-    }),
-  })
 );
 
 const make = Effect.gen(function* makeJobQueries() {

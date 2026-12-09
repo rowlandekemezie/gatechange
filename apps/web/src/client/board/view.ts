@@ -1,11 +1,4 @@
-import {
-  roleLevels,
-  SITE_NAME,
-  SOURCE_REPOSITORY_URL,
-  SourceName,
-  SourceTerms,
-} from "@rat-stack/core/contracts";
-import type { SourceTermsValue } from "@rat-stack/core/contracts";
+import { roleLevels, SOURCE_REPOSITORY_URL } from "@rat-stack/core/contracts";
 import { Option, Schema } from "effect";
 import type { Document, Html, HtmlBuilder } from "foldkit/html";
 
@@ -16,6 +9,7 @@ import {
   signInPanelView,
 } from "../../features/account/view.js";
 import { agentTokensPanel } from "../../features/agent-tokens/view.js";
+import { brandedTitle, sourcesOf } from "../../features/board/format.js";
 import {
   boardAfterword,
   boardMasthead,
@@ -70,11 +64,6 @@ const notFoundPage = (model: ModelValue, h: H): Html =>
       ),
     ]
   );
-
-const sourcesOf = (kind: SourceTermsValue["kind"]) =>
-  SourceName.literals
-    .map((source) => SourceTerms[source])
-    .filter((terms) => terms.kind === kind);
 
 const creditList = (items: readonly (Html | string)[]) =>
   items.flatMap((item, index) => {
@@ -132,12 +121,7 @@ const footer = (model: ModelValue, h: H): Html =>
     ]
   );
 
-const BRAND_SUFFIX = ` · ${SITE_NAME}`;
-
-export const brandedTitle = (title: string) =>
-  title === SITE_NAME || title.endsWith(BRAND_SUFFIX)
-    ? title
-    : `${title}${BRAND_SUFFIX}`;
+export { brandedTitle } from "../../features/board/format.js";
 
 const withCanonical = (model: ModelValue, document: Document): Document =>
   Option.match(canonicalPathOf(model.route), {

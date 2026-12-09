@@ -30,6 +30,7 @@ import {
 import type { ModelValue } from "../../client/billing/model.js";
 import { accountRouter, pricingRouter } from "../../client/route.js";
 import type { AccountNoticeValue } from "../../client/route.js";
+import { cadenceOf, dollars, firstPeriodOffer } from "./offer.js";
 
 const pricingHref = pricingRouter();
 
@@ -41,24 +42,6 @@ const longDate = new Intl.DateTimeFormat("en-US", {
 });
 
 export const calendarDate = (at: number) => longDate.format(at);
-
-const dollars = (cents: number) =>
-  `$${cents % 100 === 0 ? cents / 100 : (cents / 100).toFixed(2)}`;
-
-const cadenceOf = ({ interval, intervalCount }: PlanOfferValue) =>
-  intervalCount === 1 ? interval : `${intervalCount} ${interval}s`;
-
-const everyPeriod = (offer: PlanOfferValue) =>
-  offer.intervalCount === 1
-    ? `a ${offer.interval}`
-    : `every ${cadenceOf(offer)}`;
-
-export const firstPeriodOffer = (offer: PlanOfferValue) =>
-  Option.map(
-    Option.fromNullishOr(offer.firstPeriodCents),
-    (cents) =>
-      `${dollars(cents)} for your first ${cadenceOf(offer)}, then ${dollars(offer.amountCents)} ${everyPeriod(offer)}`
-  );
 
 const firstPeriodNote = <M>(
   h: HtmlBuilder<M>,

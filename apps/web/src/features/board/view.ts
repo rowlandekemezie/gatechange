@@ -11,7 +11,6 @@ import type {
   JobDetailValue,
   ListedJobValue,
   RoleLevelValue,
-  CurrencyValue,
   RegionGroupValue,
 } from "@rat-stack/core/contracts";
 import { Array, DateTime, Match, Option, pipe } from "effect";
@@ -20,7 +19,6 @@ import type { Html, HtmlBuilder } from "foldkit/html";
 import { isFreeViewer } from "../../client/billing/model.js";
 import {
   ageChip,
-  bandLabel,
   dayHeading,
   postedAgo,
   postedShort,
@@ -32,7 +30,6 @@ import {
   roleHubTitle,
   seniorityChip,
   sourceLabel,
-  statedPayLabel,
   statusLabel,
   thousands,
 } from "../../client/board/copy.js";
@@ -44,7 +41,6 @@ import {
 } from "../../client/board/filters.js";
 import type {
   AgeWindowValue,
-  FiltersValue,
   PayFloorValue,
 } from "../../client/board/filters.js";
 import { lineIcon, markButtons, stageOf } from "../../client/board/marks.js";
@@ -63,6 +59,7 @@ import { addServerCommandOf } from "../agent-tokens/view.js";
 import { connectAiHref } from "../connect-ai/view.js";
 import { pricingSummary } from "../pricing/view.js";
 import { saveSearchControl } from "../saved-searches/view.js";
+import { filterSummary, payTagOf, rolePayOf, whereOf } from "./format.js";
 
 const chip = (
   h: HtmlBuilder<MessageValue>,
@@ -350,16 +347,6 @@ const proFilterView = (
   );
 };
 
-const filterSummary = (filters: FiltersValue) =>
-  [
-    filters.roles.length === 1 ? "1 role" : `${filters.roles.length} roles`,
-    filters.regionGroups.length === 1
-      ? "1 place"
-      : `${filters.regionGroups.length} places`,
-    `last ${ageChip(filters.maxAgeDays)}`,
-    ...(hasProSelection(filters) ? ["Pro filters"] : []),
-  ].join(", ");
-
 const filtersToggle = (model: ModelValue, h: HtmlBuilder<MessageValue>): Html =>
   h.button(
     [
@@ -548,86 +535,20 @@ export const boardAfterword = (
     ]
   );
 
-const whereOf = (job: JobDetailValue) =>
-  job.location.length > 0 ? job.location : regionLabel(job.region);
-
 const payTag = (
   h: HtmlBuilder<MessageValue>,
   job: JobDetailValue
 ): readonly Html[] =>
-  pipe(
-    Option.fromNullishOr(job.enrichment?.salary),
-    Option.map(bandLabel),
-    Option.orElse(() =>
-      Option.map(Option.fromNullishOr(job.salary), statedPayLabel)
-    ),
-    Option.match({
-      onNone: () => [],
-      onSome: (pay) => [h.span([h.Class("job-pay")], [pay])],
-    })
-  );
-
-const payFloor = (currency: CurrencyValue, amount: number) =>
-  `${new Intl.NumberFormat("en-US", {
-    currency,
-    maximumFractionDigits: 0,
-    notation: "compact",
-    style: "currency",
-  }).format(amount)}+`;
-
-const CURRENCY_MARKS = new Map<string, CurrencyValue>([
-  ["$", "USD"],
-  ["CA$", "CAD"],
-  ["C$", "CAD"],
-  ["CAD", "CAD"],
-  ["EUR", "EUR"],
-  ["GBP", "GBP"],
-  ["US$", "USD"],
-  ["USD", "USD"],
-  ["£", "GBP"],
-  ["€", "EUR"],
-]);
-
-const UNITS = new Map([
-  ["k", 1000],
-  ["m", 1_000_000],
-]);
-
-const statedFloor = (salary: string) =>
-  pipe(
-    Option.fromNullishOr(
-      /^(?<mark>CA\$|C\$|US\$|\$|USD|CAD|EUR|GBP|£|€)\s*(?<amount>\d[\d,]*(?:\.\d+)?)\s*(?<unit>[kKmM])?/u.exec(
-        salary
-      )?.groups
-    ),
-    Option.flatMap(({ amount = "", mark = "", unit = "" }) => {
-      const floor =
-        Number(amount.replaceAll(",", "")) *
-        (UNITS.get(unit.toLowerCase()) ?? 1);
-
-      return pipe(
-        Option.fromNullishOr(CURRENCY_MARKS.get(mark)),
-        Option.filter(() => floor >= 10_000),
-        Option.map((currency) => payFloor(currency, floor))
-      );
-    }),
-    Option.getOrElse(() => salary)
-  );
+  Option.match(payTagOf(job), {
+    onNone: () => [],
+    onSome: (pay) => [h.span([h.Class("job-pay")], [pay])],
+  });
 
 const rolePay = (h: HtmlBuilder<MessageValue>, job: ListedJobValue) =>
-  pipe(
-    Option.fromNullishOr(job.enrichment?.salary),
-    Option.map((band) => payFloor(band.currency, band.min)),
-    Option.orElse(() =>
-      Option.map(Option.fromNullishOr(job.salary), (salary) =>
-        statedFloor(statedPayLabel(salary))
-      )
-    ),
-    Option.match({
-      onNone: () => [],
-      onSome: (pay) => [h.span([h.Class("role-pay")], [pay])],
-    })
-  );
+  Option.match(rolePayOf(job), {
+    onNone: () => [],
+    onSome: (pay) => [h.span([h.Class("role-pay")], [pay])],
+  });
 
 const sourceLink = (
   h: HtmlBuilder<MessageValue>,

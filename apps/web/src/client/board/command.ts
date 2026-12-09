@@ -4,33 +4,19 @@ import {
   TRACKER_LIMIT,
 } from "@rat-stack/core/contracts";
 import type { TrackedJobValue } from "@rat-stack/core/contracts";
-import { Array, Cause, Effect, Option, pipe, Predicate, Schema } from "effect";
+import { Array, Cause, Effect, Option, Predicate, Schema } from "effect";
 import { Command, Dom, Render } from "foldkit";
 import { load, pushUrl, replaceUrl } from "foldkit/navigation";
 
 import { Analytics } from "../analytics/client.js";
 import { AnalyticsCall } from "../analytics/events.js";
 import { collectListing, ListingRoute } from "../listing.js";
+import { failureText, isRateLimited, RATE_LIMITED_TEXT } from "./failure.js";
 import { Message } from "./message.js";
 import { Shortlist, TrackerChange } from "./model.js";
-import type { MarkedJobValue } from "./model.js";
-import { isRateLimited, JobQueries } from "./queries.js";
+import { JobQueries } from "./queries.js";
+import { SHORTLIST_KEY, storedShortlist, storeShortlist } from "./shortlist.js";
 import { importRequestsOf, marksWithUnsent } from "./tracker.js";
-
-const SHORTLIST_KEY = "jobs.shortlist.v1";
-
-const RATE_LIMITED_TEXT =
-  "Too many requests from your network. Wait a minute, then try again.";
-
-const failureText = (failure: { readonly _tag: string }) => {
-  if (isRateLimited(failure)) {
-    return RATE_LIMITED_TEXT;
-  }
-
-  return Predicate.isTagged(failure, "JobStoreUnavailable")
-    ? "The job list is unavailable right now. It usually comes back within a few minutes."
-    : "Could not reach the job list. Check your connection, then try again.";
-};
 
 export const FetchJobs = Command.define("FetchJobs", {
   args: { generation: Schema.Finite, query: JobQuery },
@@ -158,24 +144,6 @@ export const FetchStats = Command.define("FetchStats", {
   messages: [Message.SucceededFetchStats, Message.FailedFetchStats],
 });
 
-const decodeShortlist = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Shortlist)
-);
-
-const storedShortlist = (): readonly MarkedJobValue[] => {
-  try {
-    return Option.getOrElse(
-      pipe(
-        Option.fromNullishOr(window.localStorage.getItem(SHORTLIST_KEY)),
-        Option.flatMap(decodeShortlist)
-      ),
-      () => []
-    );
-  } catch {
-    return [];
-  }
-};
-
 const forgetStoredShortlist = Effect.try(() => {
   window.localStorage.removeItem(SHORTLIST_KEY);
 }).pipe(Effect.ignore);
@@ -210,11 +178,6 @@ export const ForgetSignInToken = Command.define("ForgetSignInToken", {
   }),
   messages: [Message.CompletedForgetSignInToken],
 });
-
-const storeShortlist = (marks: readonly MarkedJobValue[]) =>
-  Effect.try(() => {
-    window.localStorage.setItem(SHORTLIST_KEY, JSON.stringify(marks));
-  }).pipe(Effect.ignore);
 
 export const WriteShortlist = Command.define("WriteShortlist", {
   args: { marks: Shortlist },
