@@ -315,7 +315,11 @@ describe("posthog dashboard definitions", () => {
       )
     );
 
-    const web = new Set([...Object.values(eventNames), "$identify"]);
+    const web = new Set([
+      ...Object.values(eventNames),
+      "$identify",
+      "$pageleave",
+    ]);
 
     const unknown = INSIGHTS.flatMap(({ events }) => events).filter(
       (event) =>

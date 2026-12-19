@@ -231,6 +231,31 @@ const campaignTraffic = () => {
   };
 };
 
+const ENGAGED_MIN_SECONDS = 10;
+
+const engagedVisits = () => ({
+  events: ["$pageview", "$pageleave"],
+  query: {
+    display: "ActionsTable",
+    kind: "DataVisualizationNode",
+    source: {
+      kind: "HogQLQuery",
+      query: [
+        "SELECT day, count() AS engaged_visits FROM (",
+        "SELECT properties.$session_id AS visit, toDate(min(timestamp)) AS day,",
+        "countIf(event = '$pageview') AS pages, countIf(event = '$pageleave') AS leaves,",
+        "dateDiff('second', min(timestamp), max(timestamp)) AS seconds",
+        "FROM events",
+        `WHERE timestamp >= now() - INTERVAL 30 DAY AND ${SITE_SCOPE} AND properties.$session_id IS NOT NULL`,
+        "GROUP BY visit)",
+        `WHERE pages >= 2 OR (leaves > 0 AND seconds >= ${ENGAGED_MIN_SECONDS})`,
+        "GROUP BY day",
+        "ORDER BY day DESC",
+      ].join(" "),
+    },
+  },
+});
+
 const SEARCH_OR_FILTER = ["search_submitted", "filter_changed"];
 
 const JOB_SEEKER_FUNNEL = funnelOf(
@@ -262,9 +287,15 @@ export const dashboards: readonly DashboardSpec[] = [
       {
         ...trendOf(visits("$pageview")),
         description:
-          "Visits per day, not people. Anonymous ids last one full page load, so a repeat visitor counts again.",
+          "Visits per day, not people. A visit lasts one browser tab, so a new tab or a return counts again. Automated browsers can still inflate this; see engaged visits.",
         formerName: "Launch: Visitors per day",
         name: "Launch: Visits per day",
+      },
+      {
+        ...engagedVisits(),
+        description:
+          "Visits per day that read the site: two or more pages, or a page leave at least 10 seconds in. Crawlers that load one page and never hide it drop out.",
+        name: "Launch: Engaged visits per day",
       },
       {
         ...breakdownOf(total("$pageview"), "$pathname"),

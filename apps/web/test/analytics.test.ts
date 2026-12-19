@@ -481,9 +481,10 @@ describe("analytics events", () => {
     expect(uuidV7Of(1, []) < uuidV7Of(2, [])).toBe(true);
   });
 
-  it("stays off without a key or when the browser asks not to be tracked", () => {
+  it("stays off without a key, when the browser asks not to be tracked, or under automation", () => {
     const signals = {
       anonymousId: "01a1b6e0-c62b-7b4b-a9dd-ebde4bc35a99",
+      automated: false,
       doNotTrack: null,
       gpc: false,
       hostname: "gatechange.dev",
@@ -496,6 +497,9 @@ describe("analytics events", () => {
       Option.none()
     );
     expect(analyticsKeyOf(KEY, { ...signals, doNotTrack: "1" })).toStrictEqual(
+      Option.none()
+    );
+    expect(analyticsKeyOf(KEY, { ...signals, automated: true })).toStrictEqual(
       Option.none()
     );
     expect(analyticsKeyOf(KEY, signals)).toStrictEqual(Option.some(KEY));

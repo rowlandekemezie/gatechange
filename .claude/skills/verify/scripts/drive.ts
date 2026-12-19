@@ -301,7 +301,8 @@ const continueWithClientIp = async ({ params }: typeof PausedRequest.Type) => {
 
 const stubAnalytics = scenario.startsWith("analytics-");
 
-const STUB_KEY_SCRIPT = `document.addEventListener("readystatechange", () => {
+const STUB_KEY_SCRIPT = `Object.defineProperty(Navigator.prototype, "webdriver", { get: () => false });
+document.addEventListener("readystatechange", () => {
   if (document.readyState === "interactive") {
     const meta = document.createElement("meta");
     meta.name = "posthog-key";
