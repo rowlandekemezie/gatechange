@@ -196,12 +196,14 @@ export const analyticsKeyOf = (
   content: string | null | undefined,
   signals: {
     readonly anonymousId: string;
+    readonly automated: boolean;
     readonly doNotTrack: string | null;
     readonly gpc: boolean;
     readonly hostname: string;
     readonly protocol: string;
   }
 ) =>
+  signals.automated ||
   signals.doNotTrack === "1" ||
   signals.gpc ||
   (signals.protocol !== "https:" &&
@@ -268,6 +270,7 @@ const browserAnalytics = (campaign: Properties) =>
 
     const key = analyticsKeyOf(keyContent, {
       anonymousId: freshAnonymousId,
+      automated: signals.webdriver,
       doNotTrack: signals.doNotTrack,
       gpc: signals.globalPrivacyControl === true,
       hostname: location.hostname,
