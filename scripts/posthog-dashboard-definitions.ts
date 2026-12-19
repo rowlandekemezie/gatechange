@@ -242,13 +242,13 @@ const engagedVisits = () => ({
       kind: "HogQLQuery",
       query: [
         "SELECT day, count() AS engaged_visits FROM (",
-        "SELECT properties.$session_id AS visit, toDate(min(timestamp)) AS day,",
-        "countIf(event = '$pageview') AS pages, countIf(event = '$pageleave') AS leaves,",
-        "dateDiff('second', min(timestamp), max(timestamp)) AS seconds",
+        "SELECT distinct_id AS visitor, toDate(timestamp) AS day,",
+        "countIf(event = '$pageview') AS pages,",
+        "dateDiff('second', minIf(timestamp, event = '$pageview'), maxIf(timestamp, event = '$pageleave')) AS seconds",
         "FROM events",
-        `WHERE timestamp >= now() - INTERVAL 30 DAY AND ${SITE_SCOPE} AND properties.$session_id IS NOT NULL`,
-        "GROUP BY visit)",
-        `WHERE pages >= 2 OR (leaves > 0 AND seconds >= ${ENGAGED_MIN_SECONDS})`,
+        `WHERE timestamp >= now() - INTERVAL 30 DAY AND event IN ('$pageview', '$pageleave') AND ${SITE_SCOPE}`,
+        "GROUP BY visitor, day)",
+        `WHERE pages >= 2 OR seconds >= ${ENGAGED_MIN_SECONDS}`,
         "GROUP BY day",
         "ORDER BY day DESC",
       ].join(" "),
@@ -294,7 +294,7 @@ export const dashboards: readonly DashboardSpec[] = [
       {
         ...engagedVisits(),
         description:
-          "Visits per day that read the site: two or more pages, or a page leave at least 10 seconds in. Crawlers that load one page and never hide it drop out.",
+          "Visits per day that read the site: two or more pages, or a page leave at least 10 seconds after the first page view. Counted like Visits per day, per anonymous id or account. Crawlers that load one page and never hide it drop out.",
         name: "Launch: Engaged visits per day",
       },
       {
